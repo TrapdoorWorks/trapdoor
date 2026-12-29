@@ -1,0 +1,5 @@
+#=uEnv
+stderr=serial,vidconsole
+stdin=serial
+stdout=serial,vidconsole
+bootcmd=dcache off; icache off; go 0x45000000
