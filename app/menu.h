@@ -8,6 +8,10 @@ void menu_key(const uint8_t report[8]);
 void menu_mouse(int buttons, int dx, int dy);
 void menu_pad(int pad, uint16_t state);
 void menu_status(const char *text);
+/* a character typed into the console, or -1 */
+int menu_typed(void);
+/* the program has crashed: show the console, under this heading */
+void menu_crashed(const char *what);
 int menu_changed(void);
 void menu_draw(void);
 #endif

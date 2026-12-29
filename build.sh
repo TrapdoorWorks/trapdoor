@@ -7,7 +7,7 @@ out=${1:-$here/out}
 [ $# -gt 0 ] && shift
 mkdir -p "$out"
 common=$here/common
-aarch64-linux-gnu-gcc -mgeneral-regs-only -mstrict-align -ffreestanding -fno-pic -fno-stack-protector -nostdlib -static \
+aarch64-linux-gnu-gcc -mgeneral-regs-only -mstrict-align -ffreestanding -fno-pic -fno-stack-protector -fno-omit-frame-pointer -fno-optimize-sibling-calls -g -nostdlib -static \
     -O2 -Wall -Wextra -I"$here/app" -I"$common" -Wl,-T,"$here/app/link.ld" -Wl,--build-id=none "$@" \
     "$here"/app/*.S "$here"/app/*.c "$common"/*.c -lgcc -o "$out/trapdoor.elf"
 aarch64-linux-gnu-objcopy -O binary "$out/trapdoor.elf" "$out/trapdoor.bin"

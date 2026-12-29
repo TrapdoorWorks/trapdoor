@@ -2,6 +2,7 @@
  *
  * Phase 1's menu: the jobs trapdoor will do, none of them built yet, moved through with keyboard, mouse or gamepad.
  */
+#include "console.h"
 #include "menu.h"
 #include "pad_h6.h"
 #include "screen.h"
@@ -24,6 +25,7 @@ static const char *const items[] = {
     "Start the stock system",
     "Install trapdoor",
     "Restore a backup",
+    "Console",
 };
 #define ITEMS   ((int)(sizeof items / sizeof *items))
 
@@ -33,6 +35,38 @@ static uint8_t last[8];
 static uint16_t pad_was;
 static const char *status = "";
 static const char *answer = "";
+static int console;                 /* the console is up instead of the menu */
+static const char *crash;
+static char typed[64];
+static unsigned put_at, got_at;
+
+static void type(char c)
+{
+    if (put_at - got_at < sizeof typed)
+        typed[put_at++ % sizeof typed] = c;
+}
+
+int menu_typed(void)
+{
+    return got_at == put_at ? -1 : typed[got_at++ % sizeof typed];
+}
+
+/* a key of a USB keyboard as a character, as far as the commands need; 0 for none */
+static char character(uint8_t k)
+{
+    if (k >= 0x04 && k <= 0x1d)
+        return (char)('a' + k - 0x04);
+    if (k >= 0x1e && k <= 0x26)
+        return (char)('1' + k - 0x1e);
+    return k == 0x27 ? '0' : k == 0x2c ? ' ' : k == 0x2a ? 8 : k == 0x28 || k == 0x58 ? '\r' : 0;
+}
+
+void menu_crashed(const char *what)
+{
+    crash = what;
+    console = 1;
+    changed = 1;
+}
 
 static void move(int by)
 {
@@ -43,6 +77,10 @@ static void move(int by)
 
 static void choose(void)
 {
+    if (at == ITEMS - 1) {
+        console = changed = 1;
+        return;
+    }
     answer = "Not built yet: nothing was done.";
     changed = 1;
 }
@@ -56,6 +94,13 @@ void menu_key(const uint8_t report[8])
             down |= last[j] == k;
         if (k < 4 || down)
             continue;
+        if (console) {
+            if (k == 0x29 && !crash)                    /* Esc */
+                console = 0, changed = 1;
+            else if (character(k))
+                type(character(k));
+            continue;
+        }
         if (k == 0x52)                                  /* up */
             move(-1);
         else if (k == 0x51)                             /* down */
@@ -76,6 +121,10 @@ static int row_at(int x, int y)
 
 void menu_mouse(int buttons, int dx, int dy)
 {
+    if (console) {
+        held = buttons & 1;
+        return;
+    }
     px += dx;
     py += dy;
     px = px < 0 ? 0 : px >= SCREEN_W ? SCREEN_W - 1 : px;
@@ -94,6 +143,8 @@ void menu_pad(int pad, uint16_t state)
     (void)pad;
     uint16_t pressed = state & ~pad_was;
     pad_was = state;
+    if (console)
+        return;
     if (pressed & PAD_UP)
         move(-1);
     if (pressed & PAD_DOWN)
@@ -110,7 +161,7 @@ void menu_status(const char *text)
 
 int menu_changed(void)
 {
-    return changed;
+    return changed | (console && console_changed());
 }
 
 static void centred(int y, const char *t, int bold, uint32_t ink)
@@ -118,8 +169,32 @@ static void centred(int y, const char *t, int bold, uint32_t ink)
     screen_text((SCREEN_W - screen_text_width(t, bold)) / 2, y, t, bold, ink);
 }
 
+#define CELL    12                  /* every character of the console takes this much, so that columns line up */
+#define LINE    22
+#define SHOWN   29
+
+static void draw_console(void)
+{
+    screen_fill(0, 0, SCREEN_W, SCREEN_H, BACK);
+    screen_fill(0, 0, SCREEN_W, 40, crash ? 0x00aa2222 : PANEL);
+    screen_text(40, 10, crash ? crash : "Console. Type help and Return; Esc goes back to the menu.", 1, INK);
+    for (int row = 0; row < SHOWN; row++) {
+        const char *t = console_line(CONSOLE_ROWS - SHOWN + row);
+        for (int i = 0; t[i]; i++) {
+            char one[2] = { t[i], 0 };
+            screen_text(40 + i * CELL + (CELL - screen_text_width(one, 0)) / 2, 56 + row * LINE, one, 0, INK);
+        }
+    }
+    screen_show(-1, -1);
+}
+
 void menu_draw(void)
 {
+    if (console) {
+        draw_console();
+        changed = 0;
+        return;
+    }
     screen_fill(0, 0, SCREEN_W, SCREEN_H, BACK);
     screen_box(LEFT - 40, 60, WIDE + 80, 560, PANEL, 0);
     centred(90, "trapdoor", 1, INK);
@@ -128,7 +203,7 @@ void menu_draw(void)
         screen_box(LEFT, TOP + i * ROW, WIDE, ROW - 8, i == at ? ACCENT : PANEL, i != at);
         centred(TOP + i * ROW + 12, items[i], i == at, INK);
     }
-    centred(440, answer, 0, INK);
+    centred(478, answer, 0, INK);
     centred(520, status, 0, FAINT);
     centred(550, "Up and down, then Return, a mouse click or the pad's fire button.", 0, FAINT);
     centred(576, "Nothing on the machine is written. Unplug the power to leave.", 0, FAINT);

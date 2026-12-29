@@ -12,6 +12,7 @@ machine.
 | `boot/` | boot loader, from [trapdoor-linux](https://github.com/TrapdoorWorks/trapdoor-linux) at `8204f74` |
 | `pc/` | what starts it from a PC |
 | `test/` | runs the menu in QEMU |
+| `tools/` | the serial watcher, and source lines for a crash report |
 
 ## Building (Linux or WSL)
 
@@ -20,3 +21,10 @@ machine.
     test/qemu.sh            # the menu in QEMU, with pictures of it
 
 A start folder for Windows is `pc/start.cmd` and `pc/uEnv.txt` with `trapdoor.bin`, `u-boot-fel.bin` and `sunxi-fel.exe`.
+
+## Debugging
+
+`tools/serial.ps1` shows the serial port and sends what you type. The same commands can be typed into
+the menu's **Console**, with the replies on the TV and on the serial port. `help` lists them: read
+and write memory, check the stick, or crash on purpose. A crash prints every register and the way there;
+`tools/where.sh 4500241c ...` turns those addresses into source lines.

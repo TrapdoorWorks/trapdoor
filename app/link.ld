@@ -10,4 +10,6 @@ SECTIONS
     . = ALIGN(16);
     . += 0x10000;
     __stack_top = .;
+    . += 0x4000;
+    __fault_stack_top = .;
 }
