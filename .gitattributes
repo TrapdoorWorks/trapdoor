@@ -1,4 +1,6 @@
 # every file here is built or read by Linux tools: keep Unix line ends
 * text=auto eol=lf
 *.cmd text eol=crlf
-*.raw *.xz *.png binary
+*.raw binary
+*.xz binary
+*.png binary
