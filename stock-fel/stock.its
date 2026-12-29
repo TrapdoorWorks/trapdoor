@@ -1,0 +1,14 @@
+/dts-v1/;
+/ {
+	description = "stock over FEL: our stub in BL31's place";
+	#address-cells = <1>;
+	images {
+		uboot { description = "U-Boot"; data = /incbin/("dummy.bin"); type = "standalone"; arch = "arm64"; compression = "none"; load = <0x4a001000>; };
+		atf { description = "ARM Trusted Firmware"; data = /incbin/("stub.bin"); type = "firmware"; arch = "arm64"; os = "arm-trusted-firmware"; compression = "none"; load = <0x48000000>; entry = <0x48000000>; };
+		fdt-1 { description = "sun50i-h6-thea1200"; data = /incbin/("spl-dtb.dtb"); type = "flat_dt"; compression = "none"; };
+	};
+	configurations {
+		default = "config-1";
+		config-1 { description = "sun50i-h6-thea1200"; firmware = "atf"; loadables = "uboot"; fdt = "fdt-1"; };
+	};
+};
