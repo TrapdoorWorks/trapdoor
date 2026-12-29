@@ -37,6 +37,18 @@ static const char *status = "";
 static const char *answer = "";
 static int console;                 /* the console is up instead of the menu */
 static const char *crash;
+static int on;                      /* switched on with the power button */
+
+void menu_power(void)
+{
+    on = !on;
+    changed = 1;
+}
+
+int menu_on(void)
+{
+    return on;
+}
 static char typed[64];
 static unsigned put_at, got_at;
 
@@ -64,7 +76,7 @@ static char character(uint8_t k)
 void menu_crashed(const char *what)
 {
     crash = what;
-    console = 1;
+    console = on = 1;
     changed = 1;
 }
 
@@ -94,6 +106,8 @@ void menu_key(const uint8_t report[8])
             down |= last[j] == k;
         if (k < 4 || down)
             continue;
+        if (!on)
+            continue;
         if (console) {
             if (k == 0x29 && !crash)                    /* Esc */
                 console = 0, changed = 1;
@@ -121,7 +135,7 @@ static int row_at(int x, int y)
 
 void menu_mouse(int buttons, int dx, int dy)
 {
-    if (console) {
+    if (console || !on) {
         held = buttons & 1;
         return;
     }
@@ -143,7 +157,7 @@ void menu_pad(int pad, uint16_t state)
     (void)pad;
     uint16_t pressed = state & ~pad_was;
     pad_was = state;
-    if (console)
+    if (console || !on)
         return;
     if (pressed & PAD_UP)
         move(-1);
@@ -161,7 +175,7 @@ void menu_status(const char *text)
 
 int menu_changed(void)
 {
-    return changed | (console && console_changed());
+    return changed | (on && console && console_changed());
 }
 
 static void centred(int y, const char *t, int bold, uint32_t ink)
@@ -190,6 +204,12 @@ static void draw_console(void)
 
 void menu_draw(void)
 {
+    if (!on) {
+        screen_fill(0, 0, SCREEN_W, SCREEN_H, 0);
+        screen_show(-1, -1);
+        changed = 0;
+        return;
+    }
     if (console) {
         draw_console();
         changed = 0;

@@ -3,6 +3,7 @@
  * A few commands, typed on the serial port or in the menu's console. Numbers are hexadecimal.
  */
 #include "console.h"
+#include "menu.h"
 #include "monitor.h"
 #include "support.h"
 #include "system.h"
@@ -14,6 +15,7 @@ static const char help[] =
     "info              where and how long the program has run\n"
     "usb               the stick\n"
     "crash             crash on purpose, to see the report\n"
+    "power             as the power button: switch the menu on or off\n"
     "A register whose clock is off can stop the machine dead: then only the power plug helps.\n";
 
 /* the next word of the line, ended where it stands */
@@ -84,6 +86,8 @@ static void run(char *line)
         kprintf("EL%d, counter %d s\n", exception_level(), (int)(t / f));
     } else if (same(command, "usb")) {
         kprintf("stick: %d MB\n", (int)(usb_h6_disk_sectors() / 2048));
+    } else if (same(command, "power")) {
+        menu_power();
     } else if (same(command, "crash")) {
         *(volatile uint32_t *)0xfffffffffffff000UL = 0;
     } else {

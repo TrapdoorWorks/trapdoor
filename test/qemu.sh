@@ -16,6 +16,9 @@ type_() { printf '%s\r' "$1" >&3; sleep 1; }
 save() { echo "pmemsave 0x50000000 3686400 \"$out/$1.raw\""; sleep 1; }
 {
     sleep 6
+    save 0-off                      # dark until the power button, here the console command for it
+    echo "sendkey ret"; sleep 1
+    type_ power
     save 1-start
     echo "sendkey down"; sleep 1
     echo "sendkey down"; sleep 1

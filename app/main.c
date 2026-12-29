@@ -16,7 +16,12 @@
 #define XHCI        0x05200000UL
 #define DMA         0x46000000UL    /* 1 MB for the USB controller, not cached */
 #define BACK_BUFFER 0x48000000UL    /* where the picture is drawn before it is shown */
-#define PL_DATA     0x07022010UL    /* lights: PL6 hard drive, PL7 floppy */
+#define PL_DATA     0x07022010UL    /* lights: port L */
+#define PL_CONFIG   0x07022000UL
+#define PL_BUTTON   (1u << 3)       /* the power button: low while pressed */
+#define PL_POWER    (1u << 4)
+#define PL_HDD      (1u << 6)
+#define PL_FLOPPY   (1u << 7)       /* yellow: lit while the menu is off, as a standby light */
 #define DE_GATE     0x0300160cUL
 #define DE_FB_ADDR  0x01101810UL    /* the address the display engine is showing */
 #define SCREEN_SIZE (SCREEN_W * SCREEN_H * 4)
@@ -48,12 +53,47 @@ void usb_h6_pad(int pad, uint16_t state) { menu_pad(pad, state); }
 
 static int have_screen;
 
+#ifndef QEMU
+/* a press of the power button switches the menu on or off, and the power light with it */
+static void button_poll(void)
+{
+    static int was = -1;
+    static uint64_t since;
+    uint64_t now, hz;
+    __asm__ volatile("mrs %0, CNTPCT_EL0; mrs %1, CNTFRQ_EL0" : "=r"(now), "=r"(hz));
+    int down = !(rd32le(PL_DATA) & PL_BUTTON);
+
+    if (was < 0)
+        was = down;                             /* held since before we started: not a press */
+    if (down == was || now - since < hz / 50)   /* a contact bounces: 20 ms of quiet between changes */
+        return;
+    was = down;
+    since = now;
+    kprintf("power button %s\n", down ? "down" : "up");
+    if (down)
+        menu_power();
+}
+
+/* the lights follow the menu, which the console's "power" command and a crash switch too: power when on, floppy
+ * when off */
+static void power_light(void)
+{
+    uint32_t v = rd32le(PL_DATA), want = (v & ~(PL_POWER | PL_FLOPPY)) | (menu_on() ? PL_POWER : PL_FLOPPY);
+    if (v != want)
+        wr32le(PL_DATA, want);
+}
+#endif
+
 /* the monitor's input from both places, and the screen kept up to date */
 static void serve(void)
 {
     int c;
 
     monitor_poll();
+#ifndef QEMU
+    button_poll();
+    power_light();
+#endif
     while ((c = menu_typed()) >= 0)
         monitor_char(c);
     if (have_screen && menu_changed())
@@ -107,8 +147,10 @@ int main(void)
     crash_init();
 
 #ifndef QEMU
-    /* the boot loader leaves both drive lights on. Hard drive off: we are running */
-    wr32le(PL_DATA, rd32le(PL_DATA) & ~(1u << 6));
+    /* standby: the floppy light on, hard drive and power off, whatever the boot loader left */
+    wr32le(PL_DATA, (rd32le(PL_DATA) & ~(PL_HDD | PL_POWER)) | PL_FLOPPY);
+    /* the button's pin an input, the three lights' outputs */
+    wr32le(PL_CONFIG, (rd32le(PL_CONFIG) & ~((0xffu << 12) | (0xffu << 24))) | (1u << 16) | (1u << 24) | (1u << 28));
 #endif
     uintptr_t screen = find_screen();
     mmu_on(DMA, screen, screen ? SCREEN_SIZE : 0);
@@ -117,9 +159,6 @@ int main(void)
     if (screen) {
         screen_init(screen, BACK_BUFFER);
         have_screen = 1;
-#ifndef QEMU
-        wr32le(PL_DATA, rd32le(PL_DATA) & ~(1u << 7));  /* floppy off too: the picture was found */
-#endif
     }
 
     menu_status("Looking for the keyboard and mouse...");
