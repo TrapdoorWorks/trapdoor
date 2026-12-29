@@ -29,6 +29,12 @@ void screen_fill(int x, int y, int w, int h, uint32_t colour)
             back[j * SCREEN_W + i] = colour;
 }
 
+void screen_image(const uint32_t *pixels)
+{
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++)
+        back[i] = pixels[i];
+}
+
 void screen_box(int x, int y, int w, int h, uint32_t colour, int sunk)
 {
     uint32_t top_left = sunk ? DARK : LIGHT, bottom_right = sunk ? LIGHT : DARK;

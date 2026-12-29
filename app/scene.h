@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef SCENE_H
+#define SCENE_H
+#include <stdint.h>
+
+/* the screen of the monitor in the picture, on the 1280x720 screen */
+#define MONITOR_X   437
+#define MONITOR_Y   71
+#define MONITOR_W   408
+#define MONITOR_H   265
+
+/* the whole picture, over whatever was drawn */
+void scene_draw(void);
+/* a line of up to 34 capitals in the installer's lettering, centred on the monitor; y from the top of its screen.
+ * "bands" colours it like the splash */
+void scene_line(const char *s, int y, int size, uint32_t colour, int bands);
+#endif

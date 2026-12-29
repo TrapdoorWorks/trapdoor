@@ -21,17 +21,17 @@ save() { echo "pmemsave 0x50000000 3686400 \"$out/$1.raw\""; sleep 1; }
     type_ power
     save 1-start
     echo "sendkey down"; sleep 1
-    echo "sendkey down"; sleep 1
-    echo "sendkey ret"; sleep 1
+    echo "sendkey ret"; sleep 1     # "Trapdoor": not built yet
     save 2-keys
+    echo "sendkey down"; sleep 1
+    echo "sendkey ret"; sleep 1     # "Setup"
     echo "mouse_move 0 -40"; sleep 1
     echo "mouse_move 0 100"; sleep 1
     echo "mouse_move 0 -50"; sleep 1
     echo "mouse_button 1"; sleep 1
     echo "mouse_button 0"; sleep 1
     save 3-mouse
-    echo "sendkey down"; sleep 1
-    echo "sendkey ret"; sleep 1
+    for k in down down down down down up ret; do echo "sendkey $k"; sleep 0.4; done; sleep 1     # "Console"
     for k in h e l p ret; do echo "sendkey $k"; sleep 0.3; done; sleep 1
     save 5-console
     type_ help
@@ -48,7 +48,7 @@ save() { echo "pmemsave 0x50000000 3686400 \"$out/$1.raw\""; sleep 1; }
     type_ info
     save 4-crash
     echo quit
-} | timeout -s KILL 60 qemu-system-aarch64 -machine virt,highmem=off,virtualization=on -cpu cortex-a53 -m 512 \
+} | timeout -s KILL 75 qemu-system-aarch64 -machine virt,highmem=off,virtualization=on -cpu cortex-a53 -m 512 \
     -display none -kernel "$out/trapdoor.elf" -serial "pipe:$out/ser" -monitor stdio \
     -device qemu-xhci,id=x -device usb-hub,bus=x.0,port=1 \
     -device usb-kbd,bus=x.0,port=1.2 -device usb-mouse,bus=x.0,port=1.3 > "$out/monitor.txt" 2>&1 || true

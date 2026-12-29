@@ -161,7 +161,7 @@ int main(void)
         have_screen = 1;
     }
 
-    menu_status("Looking for the keyboard and mouse...");
+    menu_status("looking for keyboard and mouse");
     if (have_screen)
         menu_draw();
 

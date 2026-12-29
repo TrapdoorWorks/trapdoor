@@ -9,6 +9,8 @@
 /* colours are 0x00RRGGBB */
 void screen_init(uintptr_t framebuffer, uintptr_t back_buffer);
 void screen_fill(int x, int y, int w, int h, uint32_t colour);
+/* a picture the size of the screen */
+void screen_image(const uint32_t *pixels);
 void screen_box(int x, int y, int w, int h, uint32_t colour, int sunk);
 int screen_text_width(const char *t, int bold);
 void screen_text(int x, int y, const char *t, int bold, uint32_t ink);

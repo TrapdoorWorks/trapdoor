@@ -1,34 +1,50 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  *
- * Phase 1's menu: the jobs trapdoor will do, none of them built yet, moved through with keyboard, mouse or gamepad.
+ * The menu, on the monitor of an A1200 on a desk: the jobs trapdoor will do, none of them built yet, moved through with
+ * keyboard, mouse or gamepad. The console takes the whole screen.
  */
 #include "console.h"
 #include "menu.h"
 #include "pad_h6.h"
+#include "scene.h"
 #include "screen.h"
 #include "support.h"
 
 #define BACK    0x00121418
 #define PANEL   0x002b2f36
-#define ACCENT  0x00137c86
 #define INK     0x00e8eaed
-#define FAINT   0x009aa0aa
 
-#define WIDE    640
-#define LEFT    ((SCREEN_W - WIDE) / 2)
-#define TOP     150
-#define ROW     52
+/* on the monitor in the picture: the installer's colours */
+#define TEXT    0x00f0eee6
+#define FAINT   0x008c8698
+#define PICKED  0x00ffaa22
+#define UNDER   0x000f0d14          /* letters on the highlighted row */
 
-static const char *const items[] = {
+#define TOP     (MONITOR_Y + 55)    /* the first row */
+#define ROW     26
+#define LEFT    (MONITOR_X + 16)
+#define WIDE    (MONITOR_W - 32)
+
+/* two pages: what to start, and behind "Setup" the jobs on the machine. None of either is built yet, the console
+ * apart */
+static const char *const boot_items[] = {
+    "Stock system",
+    "Trapdoor",
+    "Setup",
+};
+static const char *const setup_items[] = {
     "Back up this machine",
     "Copy my files to the stick",
-    "Start the stock system",
     "Install trapdoor",
     "Restore a backup",
     "Console",
+    "Back",
 };
-#define ITEMS   ((int)(sizeof items / sizeof *items))
+#define COUNT(a)    ((int)(sizeof a / sizeof *a))
 
+static int setup;                   /* the second page is up */
+static const char *const *items = boot_items;
+static int count = COUNT(boot_items);
 static int at, changed = 1;
 static int px = SCREEN_W / 2, py = SCREEN_H / 2, held;
 static uint8_t last[8];
@@ -82,18 +98,36 @@ void menu_crashed(const char *what)
 
 static void move(int by)
 {
-    at = (at + by + ITEMS) % ITEMS;
+    at = (at + by + count) % count;
+    answer = "";
+    changed = 1;
+}
+
+static void page(int second)
+{
+    setup = second;
+    items = second ? setup_items : boot_items;
+    count = second ? COUNT(setup_items) : COUNT(boot_items);
+    at = second ? 0 : COUNT(boot_items) - 1;    /* coming back, "Setup" is where we were */
     answer = "";
     changed = 1;
 }
 
 static void choose(void)
 {
-    if (at == ITEMS - 1) {
+    if (!setup && at == count - 1) {
+        page(1);
+        return;
+    }
+    if (setup && at == count - 1) {
+        page(0);
+        return;
+    }
+    if (setup && at == count - 2) {             /* Console */
         console = changed = 1;
         return;
     }
-    answer = "Not built yet: nothing was done.";
+    answer = "not built yet: nothing was done";
     changed = 1;
 }
 
@@ -115,7 +149,9 @@ void menu_key(const uint8_t report[8])
                 type(character(k));
             continue;
         }
-        if (k == 0x52)                                  /* up */
+        if (k == 0x29 && setup)                         /* Esc */
+            page(0);
+        else if (k == 0x52)                             /* up */
             move(-1);
         else if (k == 0x51)                             /* down */
             move(1);
@@ -128,7 +164,7 @@ void menu_key(const uint8_t report[8])
 
 static int row_at(int x, int y)
 {
-    if (x < LEFT || x >= LEFT + WIDE || y < TOP || y >= TOP + ITEMS * ROW)
+    if (x < LEFT || x >= LEFT + WIDE || y < TOP || y >= TOP + count * ROW)
         return -1;
     return (y - TOP) / ROW;
 }
@@ -178,11 +214,6 @@ int menu_changed(void)
     return changed | (on && console && console_changed());
 }
 
-static void centred(int y, const char *t, int bold, uint32_t ink)
-{
-    screen_text((SCREEN_W - screen_text_width(t, bold)) / 2, y, t, bold, ink);
-}
-
 #define CELL    12                  /* every character of the console takes this much, so that columns line up */
 #define LINE    22
 #define SHOWN   29
@@ -215,18 +246,16 @@ void menu_draw(void)
         changed = 0;
         return;
     }
-    screen_fill(0, 0, SCREEN_W, SCREEN_H, BACK);
-    screen_box(LEFT - 40, 60, WIDE + 80, 560, PANEL, 0);
-    centred(90, "trapdoor", 1, INK);
-    screen_fill(LEFT, 122, WIDE, 2, ACCENT);
-    for (int i = 0; i < ITEMS; i++) {
-        screen_box(LEFT, TOP + i * ROW, WIDE, ROW - 8, i == at ? ACCENT : PANEL, i != at);
-        centred(TOP + i * ROW + 12, items[i], i == at, INK);
+    scene_draw();
+    scene_line("TRAPDOOR", 14, 4, 0, 1);
+    scene_line(setup ? "setup" : "start which system?", 46, 1, FAINT, 0);
+    for (int i = 0; i < count; i++) {
+        if (i == at)
+            screen_fill(LEFT, TOP + i * ROW, WIDE, ROW - 2, PICKED);
+        scene_line(items[i], TOP - MONITOR_Y + i * ROW + 5, 2, i == at ? UNDER : TEXT, 0);
     }
-    centred(478, answer, 0, INK);
-    centred(520, status, 0, FAINT);
-    centred(550, "Up and down, then Return, a mouse click or the pad's fire button.", 0, FAINT);
-    centred(576, "Nothing on the machine is written. Unplug the power to leave.", 0, FAINT);
+    scene_line(*answer ? answer : status, 220, 2, *answer ? PICKED : FAINT, 0);
+    scene_line("up and down, then press", 243, 2, FAINT, 0);
     screen_show(px, py);
     changed = 0;
 }

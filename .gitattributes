@@ -4,3 +4,4 @@
 *.raw binary
 *.xz binary
 *.png binary
+*.bin binary
