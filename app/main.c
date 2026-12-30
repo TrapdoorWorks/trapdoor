@@ -5,6 +5,7 @@
  */
 #include <stddef.h>
 #include "backup.h"
+#include "restore.h"
 #include "console.h"
 #include "menu.h"
 #include "mmu.h"
@@ -161,6 +162,7 @@ static void serve(void)
     while ((c = menu_typed()) >= 0)
         monitor_char(c);
     backup_step();
+    restore_step();
     if (backup_changed() | (have_screen && menu_changed()))
         menu_draw();
 #ifndef QEMU

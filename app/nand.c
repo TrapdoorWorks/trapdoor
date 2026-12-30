@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  *
- * The NAND, read only: the only things ever sent to the chip are RESET (0xFF), READ ID (0x90) and READ (0x00 .. 0x30).
+ * The NAND. The kit's build only reads: RESET (0xFF), READ ID (0x90) and READ (0x00 .. 0x30) are all that is ever sent.
+ * With NAND_WRITE there is also ERASE (0x60 .. 0xD0), PROGRAM (0x80 .. 0x10) and STATUS (0x70), for restore.c.
  * The controller's sequence is that of trapdoor-linux's U-Boot command (boot/u-boot/new/cmd/thea_nand.c), reading whole
  * 2176-byte pages with the controller's ECC and randomizer off; descrambling and error correction are done in software
  * by common/nand/thea_nand.c.
@@ -30,6 +31,19 @@ void *thea_alloc(size_t n)
     return (void *)(ARENA + at);
 }
 
+#ifdef NAND_SCRATCH
+/* a build for the first try on the real chip: this block and no other can be changed. It is blank in the machine's
+ * backup, and its partner 3656 is bad, so the stock system has no use for it. */
+#ifdef QEMU
+#define SCRATCH     5
+#else
+#define SCRATCH     3657
+#endif
+#define MAY_CHANGE(block)   ((block) == SCRATCH)
+#else
+#define MAY_CHANGE(block)   1
+#endif
+
 #ifdef QEMU
 /* no NAND there: the test loads blocks of a backup into memory and these stand for the chip's first blocks */
 #define FAKE_CHIP   0x52000000UL
@@ -40,9 +54,34 @@ static int read_id(uint8_t id[8])
         id[i] = 0;
     return 0;
 }
+/* the test sets these: how many blocks the chip has (8 unless said), and one block, plus 1, whose programs go wrong */
+#define FAKE_BLOCKS (*(volatile uint32_t *)0x51ff0000UL)
+#define FAKE_FAILS  (*(volatile uint32_t *)0x51ff0004UL)
+static uint32_t fake_blocks(void) { return FAKE_BLOCKS ? FAKE_BLOCKS : 8; }
+#if defined(NAND_WRITE) || defined(NAND_SCRATCH)
+static uint8_t *fake_page(uint32_t row) { return (uint8_t *)(FAKE_CHIP + (uintptr_t)row * THEA_RAW176); }
+int nand_erase(uint32_t block)
+{
+    if (block >= fake_blocks() || !MAY_CHANGE(block))
+        return -1;
+    memset(fake_page(block * PPB), 0xff, BLOCK_RAW);
+    return 0;
+}
+int nand_program(uint32_t row, const uint8_t *raw)
+{
+    if (row >= fake_blocks() * PPB || !MAY_CHANGE(row / PPB))
+        return -1;
+    for (int i = 0; i < (int)THEA_RAW176; i++)        /* programming only turns ones into zeros */
+        fake_page(row)[i] &= raw[i];
+    if (FAKE_FAILS == row / PPB + 1)
+        for (int i = 0; i < 64; i++)
+            fake_page(row)[i] = 0;
+    return 0;
+}
+#endif
 static int read_page(uint32_t row, uint8_t *out)
 {
-    if (row >= 8 * PPB)
+    if (row >= fake_blocks() * PPB)
         return -1;
     memcpy(out, (const void *)(FAKE_CHIP + (uintptr_t)row * THEA_RAW176), THEA_RAW176);
     return 0;
@@ -225,6 +264,80 @@ static int read_page(uint32_t row, uint8_t *out)
     return 0;
 }
 
+#if defined(NAND_WRITE) || defined(NAND_SCRATCH)
+#define CMD_ACCESS_DIR  (1u << 20)          /* data goes from the controller's RAM to the chip */
+#define STATUS_FAIL     0x01
+#define STATUS_READY    0x40
+#define STATUS_WP_OFF   0x80
+/* the module clock: erase and program at 9.375 MHz, as trapdoor-linux's driver does */
+#define CLOCK_READ      0x81000105u
+#define CLOCK_WRITE     0x81000307u
+
+static int finish(int sent)
+{
+    int status = -1;
+
+    for (int i = 0; !sent && i < 100000; i++) {
+        if (send(CMD_SEND_CMD1 | 0x70))
+            break;
+        nwr(NFC_CNT, 1);
+        if (send(CMD_DATA_TRANS))
+            break;
+        status = (int)(nrd(NFC_RAM0) & 0xff);
+        if (status & STATUS_READY)
+            break;
+    }
+    int ok = status >= 0 && (status & STATUS_READY) && (status & STATUS_WP_OFF) && !(status & STATUS_FAIL);
+    if (sent) {                             /* cut off half way: stop it in the controller and the chip */
+        nwr(NFC_CTL, CTL_RESET);
+        wait(NFC_CTL, CTL_RESET, 0);
+        nwr(NFC_CTL, CTL_EN);
+        send(CMD_SEND_CMD1 | CMD_WAIT_FLAG | 0xff);
+    }
+    wr32le(CCU + 0x810, CLOCK_READ);
+    if (!ok)
+        kprintf("nand: the chip did not take it (status %x)\n", (uint32_t)status);
+    return ok ? 0 : -1;
+}
+
+int nand_erase(uint32_t block)
+{
+    if (block >= THEA_BLOCKS || !MAY_CHANGE(block))
+        return -1;
+    wr32le(CCU + 0x810, CLOCK_WRITE);
+    int sent = send(CMD_SEND_CMD1 | 0x60);
+    if (!sent) {
+        nwr(NFC_ADDR_LO, block * PPB);      /* three row-address cycles, no column */
+        sent = send(CMD_SEND_ADR | CMD_ADR_NUM(3)) || send(CMD_SEND_CMD1 | CMD_WAIT_FLAG | 0xd0);
+    }
+    return finish(sent);
+}
+
+int nand_program(uint32_t row, const uint8_t *raw)
+{
+    if (row >= THEA_PAGES || !MAY_CHANGE(row / PPB))
+        return -1;
+    wr32le(CCU + 0x810, CLOCK_WRITE);
+    int sent = send(CMD_SEND_CMD1 | 0x80);
+    if (!sent) {
+        nwr(NFC_ADDR_LO, row << 16);
+        nwr(NFC_ADDR_HI, row >> 16);
+        sent = send(CMD_SEND_ADR | CMD_ADR_NUM(5));
+    }
+    for (int off = 0; off < (int)THEA_RAW176 && !sent; off += 1024) {
+        int n = (int)THEA_RAW176 - off < 1024 ? (int)THEA_RAW176 - off : 1024;
+        for (int i = 0; i < n; i += 4)
+            nwr(NFC_RAM0 + i, (uint32_t)raw[off + i] | (uint32_t)raw[off + i + 1] << 8 |
+                              (uint32_t)raw[off + i + 2] << 16 | (uint32_t)raw[off + i + 3] << 24);
+        nwr(NFC_CNT, n);
+        sent = send(CMD_DATA_TRANS | CMD_ACCESS_DIR);
+    }
+    if (!sent)
+        sent = send(CMD_SEND_CMD1 | CMD_WAIT_FLAG | 0x10);
+    return finish(sent);
+}
+#endif
+
 /* use DMA only in a way that gives the same bytes as programmed I/O, on pages of every position over several blocks */
 static void dma_probe(void)
 {
@@ -288,7 +401,7 @@ int nand_read(uint32_t row, uint8_t *out)
 uint32_t nand_blocks(void)
 {
 #ifdef QEMU
-    return 8;
+    return fake_blocks();
 #else
     return THEA_BLOCKS;
 #endif
@@ -366,6 +479,71 @@ static void show_page(uint32_t row)
     }
 }
 
+#ifdef NAND_SCRATCH
+/* bits that are not as meant, over the whole block; meant 0 is a blank block. -1 if a page cannot be read */
+static int wrong_bits(int pattern)
+{
+    int total = 0;
+
+    for (int p = 0; p < PPB; p++) {
+        uint32_t x = 0x9e3779b9u * (uint32_t)(p + 1);
+        if (read_page(SCRATCH * PPB + p, raw))
+            return -1;
+        for (int i = 0; i < (int)THEA_RAW176; i++) {
+            uint8_t meant = 0xff;
+            x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+            if (pattern && i != 0 && i != 2048)         /* where a maker's mark would be stays blank */
+                meant = (uint8_t)x;
+            for (unsigned v = raw[i] ^ meant; v; v &= v - 1)
+                total++;
+        }
+    }
+    return total;
+}
+
+/* erase, write a pattern, read it back, erase again: the block ends as blank as it was found */
+static void scratch(void)
+{
+    int n;
+
+    for (int p = 0; p < PPB; p++)
+        if ((p == 0 || p == 1 || p == 63) && (read_page(SCRATCH * PPB + p, raw) || thea_page_marked(raw))) {
+            kprintf("scratch: block %d is marked or cannot be read: left alone\n", SCRATCH);
+            return;
+        }
+    n = wrong_bits(0);
+    if (n < 0 || n > 64) {
+        kprintf("scratch: block %d is not blank (%d bits): left alone\n", SCRATCH, n);
+        return;
+    }
+    kprintf("scratch: block %d is blank (%d stray bits); erasing\n", SCRATCH, n);
+    if (nand_erase(SCRATCH)) {
+        kprintf("scratch: FAILED: erase\n");
+        return;
+    }
+    kprintf("scratch: after erase %d bits are not blank; writing\n", wrong_bits(0));
+    int failed = 0;
+    for (int p = 0; p < PPB && !failed; p++) {
+        uint32_t x = 0x9e3779b9u * (uint32_t)(p + 1);
+        for (int i = 0; i < (int)THEA_RAW176; i++) {
+            x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+            clean[i] = i != 0 && i != 2048 ? (uint8_t)x : 0xff;
+        }
+        failed = nand_program(SCRATCH * PPB + p, clean);
+    }
+    n = wrong_bits(1);
+    kprintf("scratch: %s, %d of %d bits read back wrong; erasing again\n", failed ? "a write FAILED" : "written", n,
+            PPB * THEA_RAW176 * 8);
+    if (nand_erase(SCRATCH)) {
+        kprintf("scratch: FAILED: the last erase\n");
+        return;
+    }
+    int left = wrong_bits(0);
+    kprintf("scratch: %s: blank again but for %d bits\n",
+            !failed && n >= 0 && n <= 64 && left >= 0 && left <= 64 ? "PASSED" : "FAILED", left);
+}
+#endif
+
 static int same(const char *a, const char *b)
 {
     while (*a && *a == *b)
@@ -378,6 +556,14 @@ void nand_command(const char *what, int has_first, uint64_t first, int has_count
     static int ready;
     uint8_t id[8];
 
+#ifdef NAND_SCRATCH
+    if (same(what, "scratch")) {
+        thea_nand_init();
+        if (!hw_init())
+            scratch();
+        return;
+    }
+#endif
     if (!same(what, "id") && !(has_first && (same(what, "page") || same(what, "sum")))) {
         kprintf("nand id, nand page PAGE, or nand sum BLOCK [COUNT]\n");
         return;

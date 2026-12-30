@@ -8,6 +8,7 @@
  */
 #include <string.h>
 #include "backup.h"
+#include "backup_int.h"
 #include "nand.h"
 #include "sha256.h"
 #include "perf_h6.h"
@@ -520,6 +521,46 @@ static void compare_step(void)
     put(number(put(s, ""), differ), differ == 1 ? " block differs, nothing written" : " blocks differ, nothing written");
     kprintf("backup: %d s in all, %d bad blocks skipped\n", (int)(seconds() - began), (int)tally.bad);
     say(s);
+}
+
+/* ---- for restore.c ---- */
+
+const char *backup_open(int i, char *sum_text)
+{
+    char text[128];
+    share_entry_t root;
+
+    if (i < 0 || i >= found_count)
+        return "no such backup";
+    put(put(path, folder), found[i].name);
+    if (share_open(stick_read) || text_file(found[i].name, ".sha256", text, sizeof text) < 64 ||
+        (share_root(&root), share_lookup(&root, path, &file) != 1))
+        return "cannot read the backup";
+    memcpy(sum_text, text, 64);
+    sum_text[64] = 0;
+    if (file.size != (uint64_t)nand_blocks() * BLOCK_RAW)
+        return "that file is not the size of a backup";
+    return 0;
+}
+
+int backup_file_block(uint32_t block, uint8_t *out)
+{
+    return share_read(&file, (uint64_t)block * BLOCK_RAW, out, BLOCK_RAW) == BLOCK_RAW;
+}
+
+int backup_chip_page(uint32_t block, unsigned p, uint8_t *out)
+{
+    return page(block, p, out);
+}
+
+int backup_chip_marked(uint32_t block)
+{
+    return marked(block);
+}
+
+void backup_hex(char *to, const uint8_t *p, int n)
+{
+    hex(to, p, n);
 }
 
 /* Both are asked for from the menu, inside the keyboard's handling in the middle of the USB driver, where nothing may

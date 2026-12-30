@@ -3,6 +3,7 @@
  * A few commands, typed on the serial port or in the menu's console. Numbers are hexadecimal.
  */
 #include "backup.h"
+#include "restore.h"
 #include "console.h"
 #include "menu.h"
 #include "monitor.h"
@@ -109,6 +110,11 @@ static void run(char *line)
             backup_compare((int)a);
         else
             backup_list();
+#ifdef NAND_WRITE
+    } else if (same(command, "restore")) {
+        if (has_a)
+            restore_request((int)a, has_b && b == 1);
+#endif
     } else if (same(command, "power")) {
         menu_power();
     } else if (same(command, "crash")) {
