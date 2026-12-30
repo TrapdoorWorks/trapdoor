@@ -17,5 +17,13 @@ int menu_changed(void);
 void menu_tick(void);       /* call often: it times the button held before a restore writes */
 void menu_answer(const char *text);      /* a line under the list */
 void menu_stock_found(void);             /* there is a stock system to offer */
+struct app;
+struct prefs;
+/* what the stick says (NULL: it says nothing), and whether there is a stick to keep changes on */
+void menu_prefs(const struct prefs *p, int stick);
+/* power has just come back (not a restart): go on by itself if the settings say so */
+void menu_power_back(void);
+const struct prefs *menu_prefs_to_save(void);        /* once after a change, else NULL */
+void menu_apps(const struct app *apps, int count);      /* the apps on the stick now, 0 for none */
 void menu_draw(void);
 #endif

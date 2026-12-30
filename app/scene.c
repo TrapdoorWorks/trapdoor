@@ -45,14 +45,14 @@ void scene_draw(void)
     screen_image(SCENE);
 }
 
-void scene_line(const char *s, int y, int size, uint32_t colour, int bands)
+void scene_line_at(const char *s, int across, int y, int size, uint32_t colour, int bands)
 {
     static const uint32_t stops[] = { 0xdd2f25, 0xe6471a, 0xe66214, 0xe7810e, 0xe49a0a, 0xe3b709, 0xe3c908,
                                       0xbfc910, 0xa4c31e, 0x5ea94b, 0x298488, 0x155fa4, 0x0a4cc3 };
     int n = 0;
     while (s[n] && n < MONITOR_W / (6 * size))
         n++;
-    int x = MONITOR_X + (MONITOR_W - (n * 6 - 1) * size) / 2;
+    int x = MONITOR_X + across + (MONITOR_W - (n * 6 - 1) * size) / 2;
 
     for (int k = 0; k < n; k++, x += 6 * size) {
         int c = s[k] >= 'a' && s[k] <= 'z' ? s[k] - 32 : s[k];
@@ -67,6 +67,11 @@ void scene_line(const char *s, int y, int size, uint32_t colour, int bands)
                 if (FONT[c - 32][r] >> (4 - b) & 1)
                     screen_fill(x + b * size, MONITOR_Y + y + r * size, size, size, bands ? stops[r * 2] : colour);
     }
+}
+
+void scene_line(const char *s, int y, int size, uint32_t colour, int bands)
+{
+    scene_line_at(s, 0, y, size, colour, bands);
 }
 
 /* the splash, with a name in the place under its letters, drawn and kept to zoom into */

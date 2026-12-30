@@ -3,12 +3,15 @@
  * The menu, on the monitor of an A1200 on a desk: the jobs trapdoor will do, none of them built yet, moved through with
  * keyboard, mouse or gamepad. A crash report takes the whole screen.
  */
+#include <string.h>
 #include "stock.h"
+#include "apps.h"
 #include "backup.h"
 #include "files.h"
 #include "console.h"
 #include "menu.h"
 #include "pad_h6.h"
+#include "prefs.h"
 #include "restore.h"
 #include "scene.h"
 #include "screen.h"
@@ -26,19 +29,23 @@
 #define TOP     (MONITOR_Y + 55)    /* the first row */
 #define ROW     26
 #define GAP     ROW                 /* between the systems and "Tools" */
-#define JOBS    68                  /* on Tools, from the monitor's top: the first job, */
+#define JOBS    50                  /* on Tools, from the monitor's top: the first job, */
+#define JOB_ROW 24                  /* each one's height there, */
 #define BACK_ROW 207                /* "Back", */
 #define JOBS_NOTE 192               /* and between them what was last said */
 #define LEFT    (MONITOR_X + 16)
 #define WIDE    (MONITOR_W - 32)
 
-/* two pages: what to start, and behind "Tools" the jobs on the machine. "Trapdoor" and
- * "Install" are not built yet */
-static const char *const boot_items[] = {
-    "The A1200",
-    "Trapdoor",
-    "Tools",
-};
+/* two pages: what to start, and behind "Tools" the jobs on the machine. Starting an app and "Install" are not built
+ * yet */
+/* the first page: THE A1200 when it is there, the stick's apps, and "Tools" */
+#define FOOT        2               /* "Settings" and "Tools", side by side under the systems */
+#define SHOWN_MOST  4               /* systems on the screen at once; more scroll */
+static char app_label[APPS_MOST][6 + APP_NAME + 1];
+static int apps;
+static const char *boot_list[APPS_MOST + 1 + FOOT] = { "Settings", "Tools" };
+static int boot_count = FOOT;
+static int scroll;                  /* the first system shown */
 static const char *const setup_items[] = {
     "Backup",
     "Restore",
@@ -64,9 +71,9 @@ static uint64_t counter(uint64_t *hz)
 }
 
 static int setup;                   /* the second page is up */
-static const char *const *items = boot_items + 1;
-static int count = COUNT(boot_items) - 1;
-static int no_stock = 1;            /* its first entry, stock, is left out until it has been found */
+static const char *const *items = boot_list;
+static int count = FOOT;
+static int have_stock;              /* found: it heads the first page */
 static int moved;                   /* the highlight has been moved by hand */
 static int at, changed = 1;
 static int px = SCREEN_W / 2, py = SCREEN_H / 2, held;
@@ -77,11 +84,26 @@ static const char *answer = "";
 static const char *crash;           /* set: its report is up instead of the menu, for good */
 static int on;                      /* switched on with the power button */
 
+static struct prefs prefs = { .delay = 5 };
+static int configuring;             /* the Settings page is up (with setup set) */
+static int to_save, have_stick;
+static char row_text[4][48];
+static const char *config_items[] = { row_text[0], row_text[1], row_text[2], row_text[3], "Back" };
+static uint64_t counting;           /* counter value when the count to an automatic start began, 0 when none */
+static int stopped_counting;        /* by hand, until the menu is next switched on */
+static int count_shown = -1;
+static char count_text[40];
+
+static int power_back;              /* power has just come back, and the stick has not been asked yet */
+
 void menu_power(void)
 {
     if ((backup_running() || files_running()) && on)         /* no standby in the middle of a backup: it would look switched off */
         return;
     on = !on;
+    stopped_counting = 0;
+    counting = 0;
+    count_shown = -1;
     changed = 1;
     if (!on)
         kprintf("standby: waiting for power button\n");
@@ -98,40 +120,146 @@ void menu_crashed(const char *what)
     changed = 1;
 }
 
+/* ---- settings ---- */
+
+static void text(char *to, const char *a, const char *b)
+{
+    int n = 0;
+
+    while (*a && n < 47)
+        to[n++] = *a++;
+    while (*b && n < 47)
+        to[n++] = *b++;
+    to[n] = 0;
+}
+
+static void config_fill(void)
+{
+    char seconds[12];
+    int d = prefs.delay, n = 0;
+    char r[8];
+
+    do
+        r[n++] = (char)('0' + d % 10);
+    while ((d /= 10) && n < 7);
+    for (int i = 0; i < n; i++)
+        seconds[i] = r[n - 1 - i];
+    seconds[n] = ' ';
+    seconds[n + 1] = 's';
+    seconds[n + 2] = 'e';
+    seconds[n + 3] = 'c';
+    seconds[n + 4] = 0;
+    text(row_text[0], "Default app: ", prefs.autostart[0] ? prefs.autostart : "none");
+    text(row_text[1], "After: ", seconds);
+    text(row_text[2], "Remember last: ", prefs.remember ? "yes" : "no");
+    text(row_text[3], "Power on after restore: ", prefs.poweron ? "yes" : "no");
+}
+
+/* the next choice of what a row holds */
+static void config_change(int row)
+{
+    static const int delays[] = { 3, 5, 10, 30 };
+
+    if (row == 0) {
+        /* nothing, then every system there is now, then round again */
+        int n = boot_count - FOOT, i = -1;
+        for (int k = 0; k < n; k++)
+            if (prefs_same(boot_list[k], prefs.autostart))
+                i = k;
+        const char *next = !prefs.autostart[0] ? (n ? boot_list[0] : "")
+                           : i >= 0 && i + 1 < n ? boot_list[i + 1] : "";
+        int m = 0;
+        while (next[m] && m < PREFS_NAME) {
+            prefs.autostart[m] = next[m];
+            m++;
+        }
+        prefs.autostart[m] = 0;
+    } else if (row == 1) {
+        int next = delays[0];
+        for (int i = 3; i >= 0; i--)
+            if (delays[i] > prefs.delay)
+                next = delays[i];
+        prefs.delay = next;
+    } else if (row == 2) {
+        prefs.remember = !prefs.remember;
+    } else {
+        prefs.poweron = !prefs.poweron;
+    }
+    config_fill();
+    to_save = 1;
+    answer = have_stick ? "" : "no stick: this is not kept";
+    changed = 1;
+}
+
+static int first_page(void)
+{
+    return !setup && !restoring;
+}
+
+static int shown(void)              /* systems on the first page's screen */
+{
+    return count - FOOT < SHOWN_MOST ? count - FOOT : SHOWN_MOST;
+}
+
 /* Where the list's first row is. The first page's short list sits in the middle of the room between the heading and the
  * line under the list; the longer ones start under the heading. */
 static int top(void)
 {
-    int spare = 165 - count * ROW - (setup || restoring ? 0 : GAP);     /* that room's height */
+    int spare = 165 - (shown() + 1) * ROW - GAP;    /* that room's height */
 
-    return TOP + (!setup && !restoring && spare > 0 ? spare / 2 : 0);
+    return TOP + (first_page() && spare > 0 ? spare / 2 : 0);
 }
 
-/* where row i is: on the first page, "Tools" stands apart from the systems above it; on Tools, "Back" is the very
- * last line and the jobs are in the middle of the room above it */
+/* where row i is, or -1000 when it is scrolled out of sight. On the first page "Tools" stands apart from the systems
+ * above it; on Tools, "Back" is the very last line and the jobs are in the middle of the room above it */
 static int row_y(int i)
 {
     if (setup && !restoring)
-        return i == count - 1 ? MONITOR_Y + BACK_ROW : MONITOR_Y + JOBS + i * ROW;
-    return top() + i * ROW + (!setup && !restoring && i == count - 1 ? GAP : 0);
+        return i == count - 1 ? MONITOR_Y + BACK_ROW : MONITOR_Y + JOBS + i * JOB_ROW;
+    if (!first_page())
+        return top() + i * ROW;
+    if (i >= count - FOOT)
+        return top() + shown() * ROW + GAP;
+    return i >= scroll && i < scroll + shown() ? top() + (i - scroll) * ROW : -1000;
+}
+
+/* keep the highlighted system on the screen */
+static void follow(void)
+{
+    if (!first_page())
+        return;
+    if (at < count - FOOT) {
+        if (at < scroll)
+            scroll = at;
+        if (at >= scroll + shown())
+            scroll = at - shown() + 1;
+    }
+    if (scroll > count - FOOT - shown())
+        scroll = count - FOOT - shown();
 }
 
 static void move(int by)
 {
     at = (at + by + count) % count;
     moved = 1;
+    follow();
     answer = "";
     changed = 1;
 }
 
 static void page(int second)
 {
+    int configuring_was = configuring;
+    configuring = 0;
     if (!second)
         backup_forget(), files_forget();    /* leaving Tools: what was said there goes with it */
     setup = second;
-    items = second ? setup_items : boot_items + no_stock;
-    count = second ? COUNT(setup_items) : COUNT(boot_items) - no_stock;
+    items = second ? setup_items : boot_list;
+    count = second ? COUNT(setup_items) : boot_count;
     at = second ? 0 : count - 1;                /* coming back, "Tools" is where we were */
+    if (configuring_was)
+        at = count - 2;                         /* or "Settings" */
+    follow();
     answer = "";
     changed = 1;
 }
@@ -169,8 +297,49 @@ static void restore_page(int up)
     }
 }
 
+static void config_page(void)
+{
+    backup_forget(), files_forget();
+    setup = configuring = 1;
+    config_fill();
+    items = config_items;
+    count = COUNT(config_items);
+    at = 0;
+    answer = have_stick ? "" : "put a stick in to keep these";
+    changed = 1;
+}
+
+/* start the system at row i of the first page */
+static void start_system(int i)
+{
+    if (prefs.remember && have_stick) {
+        const char *name = boot_list[i];
+        int m = 0;
+        while (name[m] && m < PREFS_NAME) {
+            prefs.last[m] = name[m];
+            m++;
+        }
+        prefs.last[m] = 0;
+        to_save = 1;
+    }
+    if (have_stock && i == 0) {                 /* THE A1200 */
+        stock_request();
+        answer = "starting THE A1200...";
+    } else {
+        answer = "starting apps is not built yet";
+    }
+    changed = 1;
+}
+
 static void choose(void)
 {
+    if (configuring) {
+        if (at == count - 1)
+            page(0);
+        else
+            config_change(at);
+        return;
+    }
     if (restoring == 2) {
         uint64_t hz;
         if (at == 1)
@@ -190,6 +359,14 @@ static void choose(void)
     }
     if (setup && at == 1) {                     /* Restore */
         restore_page(1);
+        return;
+    }
+    if (!setup && at == count - 2) {            /* Settings */
+        config_page();
+        return;
+    }
+    if (!setup && at < count - FOOT) {
+        start_system(at);
         return;
     }
     if (!setup && at == count - 1) {
@@ -212,25 +389,167 @@ static void choose(void)
         changed = 1;
         return;
     }
-    if (!setup && at == 0 && !no_stock) {       /* The A1200 */
-        stock_request();
-        answer = "starting THE A1200...";
-        changed = 1;
-        return;
-    }
     answer = "not built yet: nothing was done";
     changed = 1;
 }
 
-/* The check for stock ends after the menu is up, so the entry arrives: the highlight starts on it, or, if it has
- * been moved already, stays on what it was on */
+/* The first page's list again. It changes while the menu is up: stock is found after a moment, and sticks come and
+ * go. The highlight starts at the top, or, once moved by hand, stays on what it was on */
+static void boot_fill(void)
+{
+    char was[sizeof app_label[0]] = "";
+    int n = 0;
+
+    if (first_page() && moved && strlen(boot_list[at]) < sizeof was)
+        memcpy(was, boot_list[at], strlen(boot_list[at]) + 1);
+    if (have_stock)
+        boot_list[n++] = "The A1200";
+    for (int i = 0; i < apps; i++)
+        boot_list[n++] = app_label[i];
+    boot_list[n++] = "Settings";
+    boot_list[n++] = "Tools";
+    boot_count = n;
+    if (!first_page())
+        return;
+    count = n;
+    at = 0;
+    for (int i = 0; !was[0] && prefs.remember && i < n - FOOT; i++)
+        if (prefs_same(boot_list[i], prefs.last))
+            at = i;
+    for (int i = 0; was[0] && i < n; i++)
+        if (!strcmp(boot_list[i], was))
+            at = i;
+    follow();
+    changed = 1;
+}
+
 void menu_stock_found(void)
 {
-    no_stock = 0;
-    if (!setup && !restoring) {
-        items = boot_items;
-        count = COUNT(boot_items);
-        at = moved ? at + 1 : 0;
+    int foot = first_page() && moved && at >= count - FOOT ? count - at : 0;   /* 2 Settings, 1 Tools */
+
+    have_stock = 1;
+    boot_fill();
+    if (foot)
+        at = count - foot;
+}
+
+void menu_apps(const struct app *list, int n)
+{
+    char now[sizeof app_label[0]] = "";
+
+    if (first_page() && moved && at < count - FOOT && strlen(boot_list[at]) < sizeof now)
+        memcpy(now, boot_list[at], strlen(boot_list[at]) + 1);      /* its label may be about to be written over */
+    int foot = first_page() && moved && at >= count - FOOT ? count - at : 0;
+
+    apps = n > APPS_MOST ? APPS_MOST : n;
+    for (int i = 0; i < apps; i++) {
+        memcpy(app_label[i], list[i].name, sizeof list[i].name);
+    }
+    int keep = moved;
+    moved = 0;
+    boot_fill();
+    moved = keep;
+    if (first_page()) {
+        for (int i = 0; now[0] && i < count; i++)
+            if (!strcmp(boot_list[i], now))
+                at = i;
+        if (foot)
+            at = count - foot;
+        follow();
+    }
+}
+
+void menu_power_back(void)
+{
+    power_back = 1;
+}
+
+void menu_prefs(const struct prefs *p, int stick)
+{
+    have_stick = stick;
+    if (p)
+        prefs = *p;
+    else
+        prefs_default(&prefs);
+    to_save = 0;
+    if (configuring) {
+        config_fill();
+        answer = stick ? "" : "put a stick in to keep these";
+    } else if (first_page()) {
+        boot_fill();
+    }
+    /* once, with the stick's answer: go on as if the power button had been pressed */
+    if (p && power_back) {
+        power_back = 0;
+        if (prefs.poweron && !on) {
+            kprintf("power on after restore\n");
+            menu_power();
+        }
+    }
+    changed = 1;
+}
+
+const struct prefs *menu_prefs_to_save(void)
+{
+    if (!to_save || !have_stick)
+        return 0;
+    to_save = 0;
+    return &prefs;
+}
+
+/* any key, button or movement: whatever was about to start by itself does not */
+static void touched(void)
+{
+    stopped_counting = 1;
+    if (counting) {
+        counting = 0;
+        count_shown = -1;
+        answer = "";
+        changed = 1;
+    }
+}
+
+/* the count towards an automatic start, while the menu is on and its first page untouched */
+static void count_down(void)
+{
+    int target = -1;
+
+    for (int i = 0; i < boot_count - FOOT; i++)
+        if (prefs.autostart[0] && prefs_same(boot_list[i], prefs.autostart))
+            target = i;
+    if (!on || crash || stopped_counting || !first_page() || target < 0 || backup_running() || files_running()) {
+        counting = 0;
+        count_shown = -1;
+        return;
+    }
+    uint64_t hz, now = counter(&hz);
+    if (!counting) {
+        counting = now;
+        at = target;
+        follow();
+    }
+    int left = prefs.delay - (int)((now - counting) / hz);
+    if (left <= 0) {
+        stopped_counting = 1;
+        counting = 0;
+        start_system(target);
+        return;
+    }
+    if (left != count_shown) {
+        count_shown = left;
+        int n = 0;
+        const char *a = "starting in ";
+        while (*a)
+            count_text[n++] = *a++;
+        if (left >= 100)
+            count_text[n++] = (char)('0' + left / 100 % 10);
+        if (left >= 10)
+            count_text[n++] = (char)('0' + left / 10 % 10);
+        count_text[n++] = (char)('0' + left % 10);
+        for (a = ": any key stops"; *a;)
+            count_text[n++] = *a++;
+        count_text[n] = 0;
+        answer = count_text;
         changed = 1;
     }
 }
@@ -243,6 +562,7 @@ void menu_answer(const char *text)
 
 void menu_tick(void)
 {
+    count_down();
     if (restoring == 1 && restore_planned() > 0) {      /* the preview found something: ask */
         restoring = 2;
         items = confirm_items;
@@ -282,6 +602,7 @@ void menu_key(const uint8_t report[8])
             continue;
         if (!on || crash)
             continue;
+        touched();
         if (files_running()) {                          /* only Esc, which stops it */
             if (k == 0x29)
                 files_stop();
@@ -294,12 +615,16 @@ void menu_key(const uint8_t report[8])
         }
         if (k == 0x29 && restoring)                     /* Esc */
             restore_page(0);
+        else if (k == 0x29 && configuring)
+            page(0);
         else if (k == 0x29 && setup)
             page(0);
         else if (k == 0x52)                             /* up */
             move(-1);
         else if (k == 0x51)                             /* down */
             move(1);
+        else if ((k == 0x50 || k == 0x4f) && first_page() && at >= count - FOOT)    /* left, right */
+            move(count - (k == 0x50 ? 2 : 1) - at);
         else if (k == 0x28 || k == 0x58 || k == 0x2c)   /* Return, Enter, space */
             choose();
     }
@@ -312,7 +637,8 @@ static int row_at(int x, int y)
     if (x < LEFT || x >= LEFT + WIDE)
         return -1;
     for (int i = 0; i < count; i++)
-        if (y >= row_y(i) && y < row_y(i) + ROW)
+        if (row_y(i) >= 0 && y >= row_y(i) && y < row_y(i) + ROW &&
+            (!first_page() || i < count - FOOT || (i == count - 1) == (x >= LEFT + WIDE / 2)))
             return i;
     return -1;
 }
@@ -324,6 +650,8 @@ void menu_mouse(int buttons, int dx, int dy)
         held = buttons & 1;
         return;
     }
+    if (dx || dy || (buttons & 1))
+        touched();
     px += dx;
     py += dy;
     px = px < 0 ? 0 : px >= SCREEN_W ? SCREEN_W - 1 : px;
@@ -345,6 +673,8 @@ void menu_pad(int pad, uint16_t state)
     fire_held = (state & (PAD_FIRE | PAD_PLAY)) != 0;
     if (crash || !on || backup_running() || files_running())
         return;
+    if (pressed)
+        touched();
     if (pressed & PAD_UP)
         move(-1);
     if (pressed & PAD_DOWN)
@@ -482,13 +812,25 @@ void menu_draw(void)
         return;
     }
     for (int i = 0; i < count; i++) {
+        if (row_y(i) < 0)
+            continue;
+        /* the two at the foot of the first page have half the width each */
+        int side = first_page() && i >= count - FOOT ? (i == count - 1 ? 1 : -1) : 0;
         if (i == at)
-            screen_fill(LEFT, row_y(i), WIDE, ROW - 2, PICKED);
-        scene_line(items[i], row_y(i) - MONITOR_Y + 5, 2, i == at ? UNDER : TEXT, 0);
+            screen_fill(side > 0 ? LEFT + WIDE / 2 : LEFT, row_y(i), side ? WIDE / 2 : WIDE, ROW - 2, PICKED);
+        scene_line_at(items[i], side * WIDE / 4, row_y(i) - MONITOR_Y + 5, 2, i == at ? UNDER : TEXT, 0);
+    }
+    if (first_page() && count - FOOT > shown()) {          /* there is more above, or below */
+        for (int row = 0; row < 8; row++) {
+            if (scroll > 0)
+                screen_fill(LEFT + 11 - row, top() + 8 + row, 2 + 2 * row, 1, FAINT);
+            if (scroll < count - FOOT - shown())
+                screen_fill(LEFT + 11 - row, top() + shown() * ROW - 10 - row, 2 + 2 * row, 1, FAINT);
+        }
     }
     const char *note = *answer ? answer : setup && *files_status() ? files_status() :
                        setup && *backup_status() ? backup_status() : status;
-    note_line(note, setup && !restoring ? JOBS_NOTE : 220, note != status ? PICKED : FAINT);
+    note_line(note, first_page() ? 214 : setup && !restoring ? JOBS_NOTE : 220, note != status ? PICKED : FAINT);
     if (holding) {                                              /* how long still to hold */
         uint64_t hz, held_for = counter(&hz) - holding;
         int width = (int)((uint64_t)WIDE * held_for / (HOLD_SECONDS * hz));

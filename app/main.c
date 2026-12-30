@@ -4,6 +4,10 @@
  * set up, turns the caches on, starts USB and runs the menu.
  */
 #include <stddef.h>
+#include "apps.h"
+#include "prefs.h"
+#include "share_h6.h"
+#include "write_h6.h"
 #include "stock.h"
 #include "backup.h"
 #include "restore.h"
@@ -85,6 +89,20 @@ void usb_h6_pad(int pad, uint16_t state) { menu_pad(pad, state); }
 static int have_screen;
 
 #ifndef QEMU
+#define RTC_SEEN    0x0700011cUL    /* a general register of the RTC: it lasts over a restart, not without power */
+#define SEEN        0x4e455254      /* "TREN" */
+
+/* has the power been off since trapdoor last ran? */
+static void power_check(void)
+{
+    int back = rd32le(RTC_SEEN) != SEEN;
+
+    wr32le(RTC_SEEN, SEEN);
+    kprintf("power: %s\n", back ? "has just come back" : "has stayed on since the last start");
+    if (back)
+        menu_power_back();
+}
+
 /* a press of the power button switches the menu on or off, and the power light with it */
 static void button_poll(void)
 {
@@ -151,6 +169,68 @@ static void power_light(void)
 }
 #endif
 
+static int stick_read(uint32_t lba, uint32_t count, void *data)
+{
+    return usb_h6_disk(lba, count, data, 0);
+}
+
+/* a stick put in or taken out: what apps there are now. Not while something else is reading it */
+static void apps_step(void)
+{
+    static struct app found[APPS_MOST];
+    static int had;
+    int have = usb_h6_disk_sectors() != 0, n = 0;
+
+    if (have == had || backup_running() || restore_running() || files_running())
+        return;
+    had = have;
+    static struct prefs prefs;
+    int read = 0;
+    if (have && !share_open(stick_read)) {
+        static char text[PREFS_TEXT];
+        share_entry_t root, file;
+        n = apps_read(found, APPS_MOST);
+        share_root(&root);
+        if (share_lookup(&root, "trapdoor/prefs.txt", &file) == 1 && !file.directory) {
+            int32_t length = share_read(&file, 0, text, sizeof text);
+            if (length >= 0) {
+                prefs_parse(&prefs, text, (uint32_t)length);
+                read = 1;
+            }
+        }
+    }
+    menu_prefs(read ? &prefs : 0, have);
+    for (int i = 0; i < n; i++)
+        kprintf("app: %s, %s\n", found[i].name, found[i].kernel);
+    menu_apps(found, n);
+}
+
+static int stick_write(uint32_t lba, uint32_t count, void *data, int write)
+{
+    return usb_h6_disk(lba, count, data, write);
+}
+
+/* a setting was changed: put the file on the stick */
+static void prefs_step(void)
+{
+    static char text[PREFS_TEXT], why[64];
+
+    if (backup_running() || restore_running() || files_running())
+        return;
+    const struct prefs *p = menu_prefs_to_save();
+    if (!p)
+        return;
+    uint32_t n = prefs_text(p, text, sizeof text);
+    if (h6_make_dir(stick_write, "trapdoor", why, sizeof why) ||
+        h6_write_file(stick_write, "trapdoor/prefs.txt", text, n, why, sizeof why)) {
+        kprintf("prefs: not saved: %s\n", why);
+        menu_answer("the settings could not be saved");
+        return;
+    }
+    usb_h6_disk_flush();
+    kprintf("prefs: saved\n");
+}
+
 /* the monitor's input from both places, and the screen kept up to date */
 static void serve(void)
 {
@@ -167,6 +247,8 @@ static void serve(void)
         backup_step();
         restore_step();
         files_step();                           /* while it copies, this comes round again through app_pump() */
+        apps_step();
+        prefs_step();                           /* before stock_step(), which takes the stick away */
     }
     if (backup_changed() | files_changed() | (have_screen && menu_changed()))
         menu_draw();
@@ -337,6 +419,11 @@ int main(void)
     kprintf("USB: %d input devices\n", found);
 
     menu_status("");
+#ifndef QEMU
+    power_check();
+#else
+    menu_power_back();
+#endif
 
     kprintf("type help for the commands\n");
     kprintf("standby: waiting for power button, %d ms after the processor started\n> ", since_start());

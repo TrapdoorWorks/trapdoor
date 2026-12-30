@@ -1,7 +1,7 @@
 # trapdoor: system preferences
 
-Written 2026-12-29. A design, not built. Asked for by the user: **a system preferences file** on the USB stick. What it
-holds is a proposal.
+Written 2026-12-29. Built the same day, set from **Tools, Settings**; starting when power comes back is **not yet proven
+on the machine**.
 
 ## The file
 
@@ -23,13 +23,12 @@ and ignored.
 Asked for by the user. With `poweron=yes`, applying power acts as a press of the power button: the screen comes up and
 `autostart` applies as usual (without it the menu waits).
 
-Two things to settle before building it:
+Power coming back is told from a restart by a mark in an RTC general register (0x0700011c), which lasts over a restart.
+To check on the machine:
 
-- **Shutting down must still work.** After a shutdown or restart the machine may come through trapdoor again. If that
-  looks like power coming back, it would start at once and could not be turned off. Telling the two apart is not
-  proven: a mark kept in the RTC's registers, which last over a restart, is the first thing to try.
-- **The stick has to be awake first**, as the setting is on it. It shows up a few seconds after power; with no stick by
-  then, the machine waits for the button.
+- **After a shutdown from THE A1200** the log must say `power: has stayed on`, or the machine would start again at once.
+- **After unplugging** it must say `power: has just come back`.
+- The stick has to be awake: nothing happens until its file has been read.
 
 ## Where it lives
 

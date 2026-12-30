@@ -151,12 +151,35 @@ static char *machine(char *to)
 #endif
 }
 
+static int has_backup(const char *in)
+{
+    share_entry_t root, dir, entry;
+    share_dir_t at_dir;
+
+    share_root(&root);
+    if (share_lookup(&root, in, &dir) != 1 || share_dir_open(&dir, &at_dir))
+        return 0;
+    while (share_dir_next(&at_dir, &entry) == 1) {
+        size_t n = strlen(entry.name);
+        if (!entry.directory && n > 4 && !memcmp(entry.name, "backup", 6) && !memcmp(entry.name + n - 4, ".raw", 4))
+            return 1;
+    }
+    return 0;
+}
+
+/* where backups are: in trapdoor/, unless it has none and the top of the stick does, as when the folder is there
+ * only for the apps */
+static void backup_folder(void)
+{
+    put(folder, there("trapdoor") == 1 && (has_backup("trapdoor") || !has_backup("")) ? "trapdoor/" : "");
+}
+
 /* a name no file has yet: backup-ID.raw, then -2, -3 ... */
 static int choose_name(void)
 {
     char *end;
 
-    put(folder, there("trapdoor") == 1 ? "trapdoor/" : "");
+    backup_folder();
     for (int n = 1; n < 100; n++) {
         end = machine(put(name, "backup-"));
         if (n > 1)
@@ -366,7 +389,7 @@ static void list(void)
         say("FAILED: cannot read the stick");
         return;
     }
-    put(folder, there("trapdoor") == 1 ? "trapdoor/" : "");
+    backup_folder();
     share_root(&root);
     if (share_lookup(&root, folder, &dir) != 1 || share_dir_open(&dir, &at_dir)) {
         say("FAILED: cannot read the stick");

@@ -1,6 +1,6 @@
 # trapdoor: apps
 
-Written 2026-12-29. A design, not built. Decided by the user: **a folder per app** on the stick. The rest is a proposal.
+Written 2026-12-29. A stick's apps are listed on the first screen; starting one is not built. Decided by the user: **a folder per app** on the stick. The rest is a proposal.
 
 ## What an app is
 
@@ -13,19 +13,22 @@ to it as the initial ramdisk, and a command line. Both apps there are today have
     trapdoor/apps/<folder>/app.txt
 
     name=Bare Metal A1200
-    kernel=baremetal/bin/Emu68.img
-    initrd=baremetal/roms/kick31.rom
+    kernel=bin/Emu68.img
     args=
 
-- Paths are from the stick's top folder, so an app may keep its files where they already are.
+- **An app lives in its own folder** (decided by the user). Paths in `app.txt` are from that folder.
+- `initrd` is optional, and bare metal needs none: the Kickstart is the one its loaded configuration names.
 - `name` and `kernel` are needed. A folder without them, or whose kernel is not there, is not listed.
 - The folder's name means nothing; adding an app is copying a folder.
+- The app is told its folder by a property in the device tree, `/chosen/trapdoor,app-folder`, such as
+  `trapdoor/apps/BareMetalAmiga`. Bare metal reads it and takes that folder for its `baremetal/` (its files are
+  `configs/`, `floppies/` and so on there). Without the property it uses `baremetal/`, as before.
 
 ## On the first screen
 
     THE A1200
-    USB0: Bare Metal A1200
-    USB0: Linux - Amiberry
+    Bare Metal A1200
+    Linux - Amiberry
 
     TOOLS
 
@@ -51,8 +54,6 @@ goes. What is loaded where, and what trapdoor may still use while loading, has t
 - **Starting anything but THE A1200.** The main unknown; bare metal first, as it needs least.
 - **More than one stick.** The USB code handles one disk, so `USB1:` needs work there. What the number stands for
   (the socket, or the order of finding) is open.
-- **Bare metal's configurations.** It chooses a Kickstart from `baremetal/configs`, which a fixed `initrd=` line does
-  not follow. The first version uses the fixed line.
 - **Linux from a stick.** trapdoor-linux expects its system on the NAND; that is a change of its own.
 
 ## Open
@@ -65,5 +66,4 @@ goes. What is loaded where, and what trapdoor may still use while loading, has t
 1. Read the app folders of one stick and list them.
 2. Start bare metal from the list.
 3. A scrolling list, and a second stick.
-4. Bare metal's configurations.
-5. Linux from a stick.
+4. Linux from a stick.
