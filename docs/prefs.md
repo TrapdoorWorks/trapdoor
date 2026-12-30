@@ -5,7 +5,7 @@ on the machine**.
 
 ## The file
 
-    trapdoor/prefs.txt
+    trapdoor/config/prefs.txt
 
 Plain `key=value` lines, as `app.txt` ([apps.md](apps.md)). It can be edited on a PC, and trapdoor can write it
 (`h6_write_file`, up to 4 KB). A missing file or key means the built-in setting; a line that is not understood is kept

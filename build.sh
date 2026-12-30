@@ -17,3 +17,13 @@ aarch64-linux-gnu-gcc -mgeneral-regs-only -mstrict-align -DNAND_WRITE -ffreestan
     "$here"/app/*.S "$here"/app/*.c "$common"/*.c "$common"/nand/*.c "$common"/stick/*.c -lgcc -o "$out/trapdoor.elf"
 aarch64-linux-gnu-objcopy -O binary "$out/trapdoor.elf" "$out/trapdoor.bin"
 ls -l "$out/trapdoor.bin"
+
+# the small program the boot loader carries, to start stock when there is no stick (boot/loader.sh)
+aarch64-linux-gnu-gcc -mgeneral-regs-only -mstrict-align -ffreestanding -U_FORTIFY_SOURCE -fno-pic -fno-stack-protector \
+    -fno-omit-frame-pointer -fno-optimize-sibling-calls -ffunction-sections -fdata-sections -g -nostdlib -static -Os -Wall -Wextra \
+    -I"$here/app" -I"$common" -I"$common/nand" -I"$common/stick" -Wa,-I"$here/app" -Wa,-I"$out" -Wl,-T,"$here/app/link.ld" \
+    -Wl,--build-id=none -Wl,--gc-sections "$@" \
+    "$here"/app/start.S "$here"/app/stub_data.S "$here"/app/console.c "$here"/app/mmu.c "$here"/app/nand.c \
+    "$here"/app/stock.c "$here"/app/stock_items.c "$common"/nand/*.c "$here"/boot/stockboot/main.c -lgcc -o "$out/stockboot.elf"
+aarch64-linux-gnu-objcopy -O binary "$out/stockboot.elf" "$out/stockboot.bin"
+ls -l "$out/stockboot.bin"

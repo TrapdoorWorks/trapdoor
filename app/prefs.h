@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only
- * trapdoor/prefs.txt on the stick (docs/prefs.md): its text to settings and back. Plain C; test/prefs.sh runs it on a
+ * trapdoor/config/prefs.txt on the stick (docs/prefs.md): its text to settings and back. Plain C; test/prefs.sh runs it on a
  * PC. */
 #ifndef PREFS_H
 #define PREFS_H

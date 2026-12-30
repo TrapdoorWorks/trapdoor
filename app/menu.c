@@ -94,6 +94,7 @@ static int stopped_counting;        /* by hand, until the menu is next switched 
 static int count_shown = -1;
 static char count_text[40];
 
+static int launching = -1;          /* the app to start, until main.c takes it */
 static int power_back;              /* power has just come back, and the stick has not been asked yet */
 
 void menu_power(void)
@@ -326,7 +327,8 @@ static void start_system(int i)
         stock_request();
         answer = "starting THE A1200...";
     } else {
-        answer = "starting apps is not built yet";
+        launching = i - have_stock;
+        answer = "starting...";
     }
     changed = 1;
 }
@@ -457,6 +459,14 @@ void menu_apps(const struct app *list, int n)
             at = count - foot;
         follow();
     }
+}
+
+int menu_launch(void)
+{
+    int i = launching;
+
+    launching = -1;
+    return i;
 }
 
 void menu_power_back(void)

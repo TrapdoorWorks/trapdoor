@@ -1,0 +1,2 @@
+thea_stick=if load usb ${thea_dev} 0x4a001000 trapdoor/boot/u-boot.bin; then usb stop; dcache off; icache off; go 0x4a001000; fi
+thea_trapdoor=if load usb ${thea_dev} 0x45000000 trapdoor/boot/trapdoor.bin; then usb stop; dcache off; icache off; go 0x45000000; dcache on; icache on; run thea_app; fi

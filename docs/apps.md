@@ -37,21 +37,19 @@ the order of their folders' names. More than about five entries need a list that
 
 ## Starting one
 
-trapdoor loads the files and hands the machine over itself. What the boot loader does for bare metal today
-(`trapdoor-linux/boot/build.sh`), and so what has to be done here:
+trapdoor does not load the app itself: it hands back to the boot loader, which knows how.
 
-1. Load the kernel at 0x44000000 and the ramdisk at 0x48000000.
-2. Take the boot loader's device tree, make room in it, and fill in `/chosen`: the command line and where the ramdisk is.
-3. Describe the picture in it, as the boot loader's `thea_screen` does.
-4. Set the AXI bus clock as that command line does.
-5. Stop USB and the NAND, and jump to the kernel as an arm64 Image expects (MMU and caches off, device tree in x0).
+1. trapdoor writes what to load, as text, at 0x43300000 (`app_dir`, `app_kernel`, `app_initrd`, `app_args`).
+2. It stops USB, puts the CPU's clock back, turns its MMU and caches off and returns from `go` (app/start.S).
+3. The boot loader's script, `thea_app` in [boot/uEnv.txt](../boot/uEnv.txt), loads the files from the stick, sets the
+   AXI clock, fills in `/chosen` (command line, ramdisk, `trapdoor,app-folder`) and starts the kernel with `booti`.
+4. If that fails it says so and resets the machine.
 
-trapdoor runs at EL2 and uses memory in the 0x45000000 to 0x52000000 range, some of it where a kernel or ramdisk
-goes. What is loaded where, and what trapdoor may still use while loading, has to be laid out first.
+Tried in QEMU with a plain U-Boot, as far as bare metal running from its folder. **Not yet tried on the machine.** It
+works over FEL; the boot loader for the NAND does not have the script yet (that is Install).
 
 ## What is missing today
 
-- **Starting anything but THE A1200.** The main unknown; bare metal first, as it needs least.
 - **More than one stick.** The USB code handles one disk, so `USB1:` needs work there. What the number stands for
   (the socket, or the order of finding) is open.
 - **Linux from a stick.** trapdoor-linux expects its system on the NAND; that is a change of its own.
@@ -64,6 +62,6 @@ goes. What is loaded where, and what trapdoor may still use while loading, has t
 ## Order of work
 
 1. Read the app folders of one stick and list them.
-2. Start bare metal from the list.
+2. Start bare metal from the list (built; to be tried on the machine).
 3. A scrolling list, and a second stick.
 4. Linux from a stick.

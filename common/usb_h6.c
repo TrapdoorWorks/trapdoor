@@ -2065,6 +2065,17 @@ void usb_h6_power_on_ehci(void)
 }
 
 /* every controller and PHY back into reset, so that none goes on writing memory: for handing the machine over */
+/* stop the xHCI controller and reset it: it writes to memory by itself for as long as it runs */
+void usb_h6_halt(void)
+{
+    if (!op)
+        return;
+    wr32le(op + USBCMD, rd32le(op + USBCMD) & ~1u);
+    wait_bit(op + USBSTS, 1, 1, 100);
+    wr32le(op + USBCMD, 2);
+    wait_bit(op + USBCMD, 2, 0, 100);
+}
+
 void usb_h6_power_off(void)
 {
     wr32le(H6_CCU + 0xa8c, 0);

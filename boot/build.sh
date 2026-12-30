@@ -14,6 +14,8 @@ export CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
 J=-j$(nproc)
 O=$W/out
 mkdir -p "$O"
+# the loader carries the program that starts stock when there is no stick
+sh "$HERE/../build.sh" "$W/app" >/dev/null
 fetch() { rm -rf "$2"; git clone -q "$1" "$2"; git -C "$2" checkout -q "$3"; }
 
 fetch "$TFA_REPO" "$W/tf-a" $TFA_COMMIT
@@ -106,4 +108,47 @@ cp "$O/u-boot.config" .config
 make olddefconfig >/dev/null
 make $J KCFLAGS=-DTHEA_ALWAYS_SCREEN
 dd if=u-boot-sunxi-with-spl.bin bs=32768 skip=1 status=none >> "$O/u-boot-fel.bin"
-ls -l "$O"
+
+# Fourth and fifth: the pair for booting from the NAND with as little on it as possible. The loader reads a stick's
+# trapdoor/boot/boot.txt and runs thea_stick; with no stick, or if that comes back, it starts stock. The U-Boot on the
+# stick has the screen, and runs trapdoor from the stick.
+# the sockets' 5 V first; a stick slow to wake is given a second look
+LOOK='for thea_n in 0 1 2 3; do if load usb ${thea_n} 0x43100000 trapdoor/boot/boot.txt; then env import -t 0x43100000 ${filesize}; setenv thea_dev ${thea_n}; run '
+LOAD="$POWER"'usb start; '"$LOOK"'thea_stick; fi; done; sleep 3; usb reset; '"$LOOK"'thea_stick; fi; done; usb stop; thea_stockboot'
+STICKCMD='usb start; '"$LOOK"'thea_trapdoor; fi; done; reset'
+command_is() {
+  bash -n -c "$1" || { echo "the boot command does not parse"; exit 1; }
+  $C --set-str BOOTCOMMAND "$(printf '%s' "$1" | sed 's/&/\\&/g')"
+}
+STICK="$O/stick/trapdoor/boot"
+mkdir -p "$STICK"
+
+cp "$O/u-boot.config" .config
+command_is "$STICKCMD"
+make olddefconfig >/dev/null
+make $J KCFLAGS=-DTHEA_ALWAYS_SCREEN u-boot.bin
+cp u-boot.bin "$STICK/u-boot.bin"
+cp "$W/app/trapdoor.bin" "$STICK/"
+{ cat "$HERE/stick/boot.txt"; grep '^thea_app=' "$HERE/uEnv.txt"; } > "$STICK/boot.txt"
+
+# the loader: no screen, no network, no NAND commands of its own
+cp "$HERE/loader/thea_stockboot.c" cmd/
+cp "$W/app/stockboot.bin" cmd/
+sed -i '/thea_nand.o/d' cmd/Makefile
+echo 'obj-y += thea_stockboot.o' >> cmd/Makefile
+cp "$O/u-boot.config" .config
+for o in VIDEO VIDEO_THEA_H6 EFI_LOADER BOOTSTD NET NETDEVICES CMD_NET SPI DM_SPI SPI_FLASH DM_SPI_FLASH MMC I2C DM_I2C \
+         USB_KEYBOARD FIT_SIGNATURE CMD_BOOTM CMD_EXT2 CMD_EXT4 FS_EXT4 CMD_PART EFI_PARTITION; do $C --disable $o; done
+command_is "$LOAD"
+make olddefconfig >/dev/null
+make $J
+for want in FS_EXFAT CMD_CACHE CMD_GO CMD_USB CMD_IMPORTENV; do
+  grep -q "^CONFIG_$want=y" .config || { echo "$want is not in the loader"; exit 1; }
+done
+# what goes in the u-boot item of stock's boot package, behind its 4 KB; the item holds 768 KB
+cp u-boot.bin "$O/loader-u-boot.bin"
+[ $(($(stat -c %s u-boot.bin) + 4096)) -le 786432 ] || { echo "the loader does not fit stock's u-boot item"; exit 1; }
+# to try the loader over FEL
+cp "$O/sunxi-spl.bin" "$O/loader-fel.bin"; truncate -s 32768 "$O/loader-fel.bin"
+dd if=u-boot-sunxi-with-spl.bin bs=32768 skip=1 status=none >> "$O/loader-fel.bin"
+ls -l "$O" "$STICK"

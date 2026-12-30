@@ -5,6 +5,7 @@
  */
 #include <stddef.h>
 #include "apps.h"
+#include "launch.h"
 #include "prefs.h"
 #include "share_h6.h"
 #include "write_h6.h"
@@ -174,10 +175,14 @@ static int stick_read(uint32_t lba, uint32_t count, void *data)
     return usb_h6_disk(lba, count, data, 0);
 }
 
+void machine_as_found(void);                /* below, for the machine only */
+
+static struct app found[APPS_MOST];
+static int found_count;
+
 /* a stick put in or taken out: what apps there are now. Not while something else is reading it */
 static void apps_step(void)
 {
-    static struct app found[APPS_MOST];
     static int had;
     int have = usb_h6_disk_sectors() != 0, n = 0;
 
@@ -191,7 +196,7 @@ static void apps_step(void)
         share_entry_t root, file;
         n = apps_read(found, APPS_MOST);
         share_root(&root);
-        if (share_lookup(&root, "trapdoor/prefs.txt", &file) == 1 && !file.directory) {
+        if (share_lookup(&root, "trapdoor/config/prefs.txt", &file) == 1 && !file.directory) {
             int32_t length = share_read(&file, 0, text, sizeof text);
             if (length >= 0) {
                 prefs_parse(&prefs, text, (uint32_t)length);
@@ -202,6 +207,7 @@ static void apps_step(void)
     menu_prefs(read ? &prefs : 0, have);
     for (int i = 0; i < n; i++)
         kprintf("app: %s, %s\n", found[i].name, found[i].kernel);
+    found_count = n;
     menu_apps(found, n);
 }
 
@@ -222,7 +228,8 @@ static void prefs_step(void)
         return;
     uint32_t n = prefs_text(p, text, sizeof text);
     if (h6_make_dir(stick_write, "trapdoor", why, sizeof why) ||
-        h6_write_file(stick_write, "trapdoor/prefs.txt", text, n, why, sizeof why)) {
+        h6_make_dir(stick_write, "trapdoor/config", why, sizeof why) ||
+        h6_write_file(stick_write, "trapdoor/config/prefs.txt", text, n, why, sizeof why)) {
         kprintf("prefs: not saved: %s\n", why);
         menu_answer("the settings could not be saved");
         return;
@@ -266,6 +273,26 @@ void app_pump(void)
     usb_h6_service_hubs();
     usb_h6_queue_idle();
     serve();
+}
+
+/* an app was chosen: say what to load, leave the machine as it was found and return to the boot loader (main()
+ * returns), whose script does the rest (boot/uEnv.txt) */
+static int launch(void)
+{
+    int i = menu_launch();
+
+    if (i < 0 || i >= found_count || backup_running() || restore_running() || files_running())
+        return 0;
+    if (menu_changed() && have_screen)
+        menu_draw();
+    launch_prepare(&found[i]);
+    kprintf("app: starting %s\n", found[i].name);
+    usb_h6_halt();
+#ifndef QEMU
+    usb_h6_power_off();
+    machine_as_found();
+#endif
+    return 1;
 }
 
 /* from fault(), for ever after a crash: the serial port still takes commands */
@@ -436,5 +463,7 @@ int main(void)
         usb_h6_service_hubs();
         usb_h6_queue_idle();
         serve();
+        if (launch())
+            return 0;
     }
 }

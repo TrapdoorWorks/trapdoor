@@ -23,6 +23,7 @@
 #define CCU         0x03001000UL
 #define RTC         0x07000100UL    /* its general registers, which last over a restart */
 #define MIXER       0x01100000UL    /* boot/u-boot/new/drivers/video/thea_h6_video.c */
+#define DE_GATE     0x0300160cUL    /* the display engine's clock and reset */
 
 extern const uint8_t stock_stub[], stock_stub_end[];
 void machine_as_found(void);        /* main.c */
@@ -109,9 +110,11 @@ static void quiet(void)
     static const uint16_t nand[] = { 0x82c, 0x810, 0x814 };     /* its bus gate and reset, and its two clocks */
 
     usb_h6_power_off();
-    wr32le(MIXER + 0x800, 1);                   /* blender: the background only */
-    wr32le(MIXER + 0x1800, 0);                  /* the picture layer off */
-    wr32le(MIXER + 0x08, 1);                    /* take the settings */
+    if ((rd32le(DE_GATE) & 0x10001) == 0x10001) {      /* not set up: touching it would hang */
+        wr32le(MIXER + 0x800, 1);               /* blender: the background only */
+        wr32le(MIXER + 0x1800, 0);              /* the picture layer off */
+        wr32le(MIXER + 0x08, 1);                /* take the settings */
+    }
     for (unsigned i = 0; i < sizeof nand / sizeof nand[0]; i++)
         wr32le(CCU + nand[i], 0);
 }

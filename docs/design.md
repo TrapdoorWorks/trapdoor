@@ -82,6 +82,24 @@ Not finished, the chain to stock (`THEA1200Modding/docs/nand/README.md`, "Dual b
 Ideas for the wake problem, neither tried: load stock's `scp` item (its load address is not yet found), or set the RTC
 register (0x07000108) that tells stock's U-Boot to skip the standby wait.
 
+## As much as possible on the stick
+
+Decided 2026-12-30, for servicing: the NAND gets a small loader that is written once; everything else is files on a
+stick. With no stick the machine starts stock.
+
+| On the NAND | On the stick, `trapdoor/boot/` |
+|---|---|
+| stock `boot0` | `boot.txt`, the boot script |
+| TF-A | `u-boot.bin`, U-Boot with the screen |
+| a cut-down U-Boot, carrying `stockboot` | `trapdoor.bin` |
+
+The loader runs the stick's `thea_stick`; with no stick, or if that comes back, `thea_stockboot` waits for the power
+button and starts stock from its own boot package (boot/stockboot, app/stock.c). `boot/build.sh` builds all of it. The
+loader is 609 KB and fits the 768 KB u-boot item of stock's package.
+
+Tried in QEMU, both ways. **Not tried on the machine, and nothing writes it to the NAND yet.** This replaces the plan
+below of keeping trapdoor at the end of the `boot` partition.
+
 ## Where trapdoor lives
 
 Stock's flash layer manages the whole chip after the boot area, so there is no space simply "outside stock". Blocks it
