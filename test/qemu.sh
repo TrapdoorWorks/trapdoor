@@ -20,8 +20,7 @@ save() { echo "pmemsave 0x50000000 3686400 \"$out/$1.raw\""; sleep 1; }
     echo "sendkey ret"; sleep 1
     type_ power
     save 1-start
-    echo "sendkey down"; sleep 1
-    echo "sendkey ret"; sleep 1     # "Trapdoor": not built yet
+    echo "sendkey ret"; sleep 1     # "Trapdoor", first here since there is no stock to offer: not built yet
     save 2-keys
     echo "sendkey down"; sleep 1
     echo "sendkey ret"; sleep 1     # "Setup"

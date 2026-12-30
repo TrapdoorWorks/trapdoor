@@ -18,6 +18,7 @@ fetch() { rm -rf "$2"; git clone -q "$1" "$2"; git -C "$2" checkout -q "$3"; }
 
 fetch "$TFA_REPO" "$W/tf-a" $TFA_COMMIT
 patch -d "$W/tf-a" -p1 -s < "$HERE/tf-a/thea1200.patch"
+cp -r "$HERE/tf-a/new/." "$W/tf-a/"
 make -C "$W/tf-a" PLAT=sun50i_h6 DEBUG=0 SUNXI_SETUP_REGULATORS=0 PRELOADED_BL33_BASE=0x4a001000 LOG_LEVEL=40 $J bl31
 export BL31=$W/tf-a/build/sun50i_h6/release/bl31.bin
 # the power-controller firmware is only a placeholder: 1 KB of zeros

@@ -815,6 +815,12 @@ int backup_running(void)
     return state != IDLE || want_start || want_compare >= 0 || restore_running();
 }
 
+void backup_forget(void)
+{
+    if (!backup_running())
+        status[0] = 0;
+}
+
 const char *backup_status(void)
 {
     return status;

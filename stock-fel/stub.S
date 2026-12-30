@@ -5,6 +5,13 @@
  * register 0x07000114 holds 0x4b4f5453: it puts stock's U-Boot and monitor in place, does what stock boot0 would have done
  * and enters the monitor. The rest of the file is the NAND boot package's path, not used here.
  * Built by build.sh, which gives BL31_FILE 1 KB of zeros. */
+	/* a letter on the serial port (UART0), for where a start of stock stopped; x13 and x14 are free here */
+	.macro	mark c
+	mov	x13, #0x05000000
+	mov	w14, #\c
+	str	w14, [x13]
+	.endm
+
 	.text
 	.global _start
 _start:
@@ -104,6 +111,7 @@ payload_end:
  * testing) at the fixed addresses below. The eventual NAND path needs its own place to keep them (e.g. the
  * DATA partition, read by our own NAND driver before this runs) -- not solved yet. */
 stock_chainload:
+	mark	'D'
 	mov	x6, #0x0400
 	movk	x6, #0x0700, lsl #16		/* 0x07000400: stop arisc, same as the normal path */
 	ldr	w7, [x6]
@@ -179,6 +187,7 @@ stock_trampoline:
 	stp	x3, x4, [x0], #16
 	subs	x2, x2, #16
 	b.hi	6b
+	mark	'E'
 	/* clocks stock boot0 switches on (boot0.bin 0x4198, 0x4210..0x4286), the graphics PLL among them */
 	movz	x6, #0x701, lsl #16
 	movk	x6, #0x244
@@ -264,6 +273,7 @@ stock_trampoline:
 	movz	x9, #0x10, lsl #16
 26:	subs	x9, x9, #1
 	b.ne	26b
+	mark	'F'
 	/* the helper processor, as stock boot0 does it: its firmware (staged at 0x50200000) into SRAM A2, then out of reset.
 	 * Its DRAM part is written to 0x48100000 by the caller */
 	mov	x0, #0x0000
@@ -286,6 +296,7 @@ stock_trampoline:
 	str	w7, [x6]
 	dsb	sy
 	dsb	sy
+	mark	'G'
 	ic	iallu
 	dsb	sy
 	isb

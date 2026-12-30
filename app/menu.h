@@ -17,5 +17,7 @@ int menu_typed(void);
 void menu_crashed(const char *what);
 int menu_changed(void);
 void menu_tick(void);       /* call often: it times the button held before a restore writes */
+void menu_answer(const char *text);      /* a line under the list */
+void menu_no_stock(void);                /* there is no stock system to offer */
 void menu_draw(void);
 #endif

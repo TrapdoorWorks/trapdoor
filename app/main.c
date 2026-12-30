@@ -4,6 +4,7 @@
  * set up, turns the caches on, starts USB and runs the menu.
  */
 #include <stddef.h>
+#include "stock.h"
 #include "backup.h"
 #include "restore.h"
 #include "console.h"
@@ -169,6 +170,7 @@ static void serve(void)
 #ifndef QEMU
     hdmi_signal();                              /* after drawing: the picture is ready when it comes back */
 #endif
+    stock_step();                               /* last: the screen says what it is about to do */
 }
 
 /* from fault(), for ever after a crash: the keyboard still types into the console */
@@ -219,13 +221,15 @@ static uintptr_t controller(void)
 
 /* 1.8 GHz, as stock 1.0.5 and the bare metal app run it (the boot loader leaves 888 MHz). The CPU sits on the
  * crystal while its PLL is changed. */
-static void cpu_fast(void)
+static uint32_t pll_found;              /* as the boot loader left it */
+
+static void cpu_clock(uint32_t want)
 {
     uint32_t axi = rd32le(CPUX_AXI), pll = rd32le(PLL_CPUX);
     uint64_t hz, start, now;
 
     wr32le(CPUX_AXI, axi & ~(3u << 24));
-    wr32le(PLL_CPUX, (pll & ~(0xffu << 8)) | (74u << 8));
+    wr32le(PLL_CPUX, want);
     __asm__ volatile("mrs %0, CNTFRQ_EL0; mrs %1, CNTPCT_EL0" : "=r"(hz), "=r"(start));
     do
         __asm__ volatile("mrs %0, CNTPCT_EL0" : "=r"(now));
@@ -237,6 +241,19 @@ static void cpu_fast(void)
         __asm__ volatile("mrs %0, CNTPCT_EL0" : "=r"(now));
     while (now - start < hz / 1000);
     wr32le(CPUX_AXI, axi);
+}
+
+static void cpu_fast(void)
+{
+    pll_found = rd32le(PLL_CPUX);
+    cpu_clock((pll_found & ~(0xffu << 8)) | (74u << 8));
+}
+
+/* for handing the machine over: the CPU's speed and the lights as a start expects them */
+void machine_as_found(void)
+{
+    cpu_clock(pll_found);
+    wr32le(PL_DATA, (rd32le(PL_DATA) & ~(PL_FLOPPY | PL_HDD)) | PL_POWER);
 }
 #endif
 
@@ -298,9 +315,9 @@ int main(void)
 #endif
     kprintf("USB: %d input devices\n", found);
 
-    static char line[] = "USB input devices found: 0";
-    line[sizeof line - 2] = (char)('0' + (found > 9 ? 9 : found));
-    menu_status(line);
+    menu_status("");
+    if (!stock_available())                     /* a few seconds, while the screen is still dark */
+        menu_no_stock();
 
     kprintf("type help for the commands\n");
     kprintf("standby: waiting for power button\n> ");

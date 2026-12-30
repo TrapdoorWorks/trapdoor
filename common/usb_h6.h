@@ -69,6 +69,7 @@ void usb_h6_service_hubs(void);
 
 /* on the H6 only, before usb_h6_init(): power, clocks and PHY. The registers it uses must be mapped. */
 void usb_h6_power_on(void);
+void usb_h6_power_off(void);
 
 /* provided by the user of the driver, called from usb_h6_poll() */
 void usb_h6_mouse(int buttons, int dx, int dy);

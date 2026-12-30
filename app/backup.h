@@ -17,6 +17,7 @@ int backup_running(void);
 int backup_comparing(void);           /* what runs is a comparison, not a backup */
 /* what is happening, or how it ended; "" before the first backup */
 const char *backup_status(void);
+void backup_forget(void);       /* the last message has been seen: nothing more to show */
 /* 1 once after the status changed */
 int backup_changed(void);
 #endif

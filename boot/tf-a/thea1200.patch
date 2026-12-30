@@ -206,3 +206,12 @@ index 1257076..69d3070 100644
  	if ((node < 0) || !fdt_node_is_enabled(fdt, node)) {
  		return -ENODEV;
  	}
+diff --git a/plat/allwinner/common/allwinner-common.mk b/plat/allwinner/common/allwinner-common.mk
+--- a/plat/allwinner/common/allwinner-common.mk
++++ b/plat/allwinner/common/allwinner-common.mk
+@@ -34,3 +34,5 @@ BL31_SOURCES		+=	drivers/allwinner/axp/common.c		\
+ 				${AW_PLAT}/common/sunxi_security.c	\
+ 				${AW_PLAT}/common/sunxi_topology.c
++
++BL31_SOURCES		+=	${AW_PLAT}/common/thea_stock.c ${AW_PLAT}/common/thea_leave.S
+ 

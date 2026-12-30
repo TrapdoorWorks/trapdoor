@@ -45,7 +45,22 @@ Read from stock boot0's code and confirmed on the machine, 2026-12-29. U-Boot go
 Stock U-Boot also needs its boot0 rewrite (file offset `0x9010`) patched out. Still wrong: stock's shutdown is a restart,
 and the restart stalls after a FEL start, so the machine needs its power pulled.
 
-trapdoor itself runs at EL2, so it cannot enter stock's monitor the way the FEL stub does.
+trapdoor itself runs at EL2, so it cannot enter stock's monitor alone. Our BL31 has one call for that
+(`boot/tf-a/new`), and "NAND: The A1200" in the menu uses it:
+
+1. Stock's flash layer is read: the partition table, and an Android boot image at the start of `boot`. Without them
+   nothing is started, because stock's U-Boot erases blocks by itself on a NAND it does not understand.
+2. U-Boot, monitor, device tree, `soc-cfg` and SCP come out of the first boot package copy that is whole and is stock's,
+   and the DRAM parameters out of boot0. Both carry checksums. The patches are those of `stock-fel/prepare.py`.
+3. USB, display and NAND controller go back into reset, the CPU to the clock the boot loader left, the pieces and
+   `stub.S` to their places, and BL31 is asked to enter the stub at EL3.
+
+On the PC the extraction gives, byte for byte, the files that started stock over FEL (`test/stock_items.sh`). On the
+machine, started over FEL, it brought stock 1.0.5 up to its login prompt on 2026-12-29. The serial port shows `A`..`G`
+on the way; stock's monitor follows.
+
+The first try hung at the handover. BL31's new code also cleared the EL2 and EL1 TLBs from EL3 with `SCR_EL3.NS` = 0;
+with those two instructions gone it works. Why they hung is not established (QEMU lets them through).
 
 ## The other way round (recommended)
 

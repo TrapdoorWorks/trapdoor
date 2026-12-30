@@ -3,6 +3,7 @@
  * The menu, on the monitor of an A1200 on a desk: the jobs trapdoor will do, none of them built yet, moved through with
  * keyboard, mouse or gamepad. The console takes the whole screen.
  */
+#include "stock.h"
 #include "backup.h"
 #include "console.h"
 #include "menu.h"
@@ -62,6 +63,7 @@ static uint64_t counter(uint64_t *hz)
 static int setup;                   /* the second page is up */
 static const char *const *items = boot_items;
 static int count = COUNT(boot_items);
+static int no_stock;             /* its first entry, stock, is left out */
 static int at, changed = 1;
 static int px = SCREEN_W / 2, py = SCREEN_H / 2, held;
 static uint8_t last[8];
@@ -117,6 +119,15 @@ void menu_crashed(const char *what)
     changed = 1;
 }
 
+/* Where the list's first row is. The first page's short list sits in the middle of the room between the heading and the
+ * line under the list; the longer ones start under the heading. */
+static int top(void)
+{
+    int spare = 165 - count * ROW;                  /* that room's height */
+
+    return TOP + (!setup && !restoring && spare > 0 ? spare / 2 : 0);
+}
+
 static void move(int by)
 {
     at = (at + by + count) % count;
@@ -126,10 +137,12 @@ static void move(int by)
 
 static void page(int second)
 {
+    if (!second)
+        backup_forget();                /* leaving Setup: what a backup said goes with it */
     setup = second;
-    items = second ? setup_items : boot_items;
-    count = second ? COUNT(setup_items) : COUNT(boot_items);
-    at = second ? 0 : COUNT(boot_items) - 1;    /* coming back, "Setup" is where we were */
+    items = second ? setup_items : boot_items + no_stock;
+    count = second ? COUNT(setup_items) : COUNT(boot_items) - no_stock;
+    at = second ? 0 : count - 1;                /* coming back, "Setup" is where we were */
     answer = "";
     changed = 1;
 }
@@ -152,6 +165,8 @@ static void restore_page(int up)
 {
     holding = 0;
     restore_forget();                   /* a preview is asked about once; nothing while it is being written */
+    if (!up)
+        backup_forget();                /* leaving: what the restore said goes with it */
     restoring = up;
     answer = "";
     changed = 1;
@@ -205,7 +220,30 @@ static void choose(void)
         changed = 1;
         return;
     }
+    if (!setup && at == 0 && !no_stock) {       /* NAND: The A1200 */
+        stock_request();
+        answer = "starting the stock system...";
+        changed = 1;
+        return;
+    }
     answer = "not built yet: nothing was done";
+    changed = 1;
+}
+
+void menu_no_stock(void)
+{
+    no_stock = 1;
+    if (!setup && !restoring) {
+        items = boot_items + 1;
+        count = COUNT(boot_items) - 1;
+        at = 0;
+        changed = 1;
+    }
+}
+
+void menu_answer(const char *text)
+{
+    answer = text;
     changed = 1;
 }
 
@@ -279,9 +317,9 @@ void menu_key(const uint8_t report[8])
 
 static int row_at(int x, int y)
 {
-    if (x < LEFT || x >= LEFT + WIDE || y < TOP || y >= TOP + count * ROW)
+    if (x < LEFT || x >= LEFT + WIDE || y < top() || y >= top() + count * ROW)
         return -1;
-    return (y - TOP) / ROW;
+    return (y - top()) / ROW;
 }
 
 void menu_mouse(int buttons, int dx, int dy)
@@ -411,8 +449,8 @@ void menu_draw(void)
     }
     for (int i = 0; i < count; i++) {
         if (i == at)
-            screen_fill(LEFT, TOP + i * ROW, WIDE, ROW - 2, PICKED);
-        scene_line(items[i], TOP - MONITOR_Y + i * ROW + 5, 2, i == at ? UNDER : TEXT, 0);
+            screen_fill(LEFT, top() + i * ROW, WIDE, ROW - 2, PICKED);
+        scene_line(items[i], top() - MONITOR_Y + i * ROW + 5, 2, i == at ? UNDER : TEXT, 0);
     }
     const char *note = *answer ? answer : setup && *backup_status() ? backup_status() : status;
     note_line(note, 220, note != status ? PICKED : FAINT);

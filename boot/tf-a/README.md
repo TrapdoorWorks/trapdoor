@@ -9,6 +9,7 @@ This is exactly what runs on the board today, debug output included. It mixes fi
 | map BL33 from a 2 MB aligned address (`THEA_BL33ALIGN`) | fix |
 | do not mark the DMA channels non-secure (`THEA_NODMA`) | fix |
 | do not read the device tree for a power chip (`THEA_NOFDT`, no `sunxi_pmic_setup`) | fix |
+| `new/thea_stock.c`, `new/thea_leave.S`: one SiP call that hands the machine to stock | feature, started stock on the board over FEL |
 | `THEA_MARK`, `THEA_SRAMCHK`, `THEA_CPUON`, `THEA_TRACE`, `THEA_T3` | debug, to be removed and then tested |
 
 Build: `make PLAT=sun50i_h6 DEBUG=0 SUNXI_SETUP_REGULATORS=0 PRELOADED_BL33_BASE=0x4a001000 LOG_LEVEL=40 bl31`

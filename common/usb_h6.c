@@ -2064,6 +2064,15 @@ void usb_h6_power_on_ehci(void)
     delay_ms(100);
 }
 
+/* every controller and PHY back into reset, so that none goes on writing memory: for handing the machine over */
+void usb_h6_power_off(void)
+{
+    wr32le(H6_CCU + 0xa8c, 0);
+    wr32le(H6_CCU + 0xa70, 0);
+    wr32le(H6_CCU + 0xa74, 0);
+    wr32le(H6_CCU + 0xa7c, 0);
+}
+
 /* ---- the Wi-Fi adapter: what wifi_h6.c needs of the controller -------------------------------------------------------- */
 
 int usb_h6_wifi_present(void)
