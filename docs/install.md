@@ -41,7 +41,8 @@ Nothing is written unless all of these hold.
 - One of the other four copies holds a whole package of stock 1.0.5; it is the one worked from. The loader can only
   start 1.0.5, so on anything else a machine without a stick would not start.
 - Blocks 8 to 17 hold stock 1.0.5, a loader of ours, or a half-written package.
-- A backup on the stick (`trapdoor/backup*.raw` with its `.sha256`) has the same four copies as the chip and is whole
+- A backup on the stick (`trapdoor/backups/backup-NAME.raw` with its `.txt`; or one from before, in `trapdoor/`
+  with its `.sha256`) has the same four copies as the chip and is whole
   by its sum. The rest of the chip is not compared: stock changes its own data every time it runs.
 - The stick has the two files above and what the loader runs: `boot.txt`, `u-boot.bin`, `trapdoor.bin`.
 - The two files match the SHA-256 sums in `trapdoor/boot/loader.sha256`, and the loader fits the 768 KB item.

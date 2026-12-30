@@ -60,6 +60,11 @@ static const char *const setup_items[] = {
 
 static const char *restore_items[BACKUPS_MOST + 1];    /* the backups on the stick, and "Back" */
 static int restoring;               /* 1: the page with them is up; 2: asking whether to write */
+#define LIST_SHOWN  5               /* backups on the screen at once; more scroll */
+static int list_scroll;             /* the first shown */
+static int naming;                  /* a new backup's name is being typed */
+static char typed[BACKUP_NAME_MOST + 1];
+static int typed_length;
 static const char *confirm_items[] = { "Restore: hold 3 sec", "Back" };
 static int asking_install;          /* the question being asked is Install's or Remove's, not Restore's */
 #define HOLD_SECONDS    3
@@ -106,6 +111,7 @@ void menu_power(void)
     if ((backup_running() || files_running()) && on)         /* no standby in the middle of a backup: it would look switched off */
         return;
     on = !on;
+    naming = 0;
     stopped_counting = 0;
     counting = 0;
     count_shown = -1;
@@ -221,6 +227,12 @@ static int row_y(int i)
 {
     if (setup && !restoring)
         return i == count - 1 ? MONITOR_Y + BACK_ROW : MONITOR_Y + JOBS + i * JOB_ROW;
+    if (restoring == 1) {                       /* the backups scroll, and "Back" stays under them */
+        int rows = count - 1 < LIST_SHOWN ? count - 1 : LIST_SHOWN;
+        if (i == count - 1)
+            return top() + rows * ROW;
+        return i >= list_scroll && i < list_scroll + rows ? top() + (i - list_scroll) * ROW : -1000;
+    }
     if (!first_page())
         return top() + i * ROW;
     if (i >= count - FOOT)
@@ -231,6 +243,17 @@ static int row_y(int i)
 /* keep the highlighted system on the screen */
 static void follow(void)
 {
+    if (restoring == 1) {
+        if (at < count - 1 && at < list_scroll)
+            list_scroll = at;
+        if (at < count - 1 && at >= list_scroll + LIST_SHOWN)
+            list_scroll = at - LIST_SHOWN + 1;
+        if (list_scroll > count - 1 - LIST_SHOWN)
+            list_scroll = count - 1 - LIST_SHOWN;
+        if (list_scroll < 0)
+            list_scroll = 0;
+        return;
+    }
     if (!first_page())
         return;
     if (at < count - FOOT) {
@@ -296,6 +319,7 @@ static void restore_page(int up)
     changed = 1;
     if (up) {
         at = 0;
+        list_scroll = 0;
         restore_fill();
         backup_list();
     } else {
@@ -407,9 +431,17 @@ static void choose(void)
         changed = 1;
         return;
     }
-    if (setup && at == 0) {                     /* Backup */
+    if (setup && at == 0) {                     /* Backup: its name first, when there is a stick to put it on */
         files_forget();
-        backup_start();
+        if (have_stick) {
+            backup_forget();
+            naming = 1;
+            typed_length = 0;
+            typed[0] = 0;
+        } else {
+            backup_start("");                   /* which says to put one in */
+        }
+        answer = "";
         changed = 1;
         return;
     }
@@ -638,6 +670,45 @@ void menu_tick(void)
     }
 }
 
+/* the name is done with: back the machine up under it, or not at all */
+static void name_done(int go)
+{
+    naming = 0;
+    if (go)
+        backup_start(typed);
+    changed = 1;
+}
+
+/* a key while the name is typed. As a US keyboard: what a name may hold, and nothing else */
+static void name_key(uint8_t k, int shift)
+{
+    char c = 0;
+
+    if (k >= 0x04 && k <= 0x1d)
+        c = (char)((shift ? 'A' : 'a') + k - 0x04);
+    else if (k >= 0x1e && k <= 0x27 && !shift)      /* 1 to 9, then 0 */
+        c = "1234567890"[k - 0x1e];
+    else if (k >= 0x59 && k <= 0x62)                /* the same on the keypad */
+        c = "1234567890"[k - 0x59];
+    else if (k == 0x2d)
+        c = shift ? '_' : '-';
+    else if (k == 0x56)
+        c = '-';
+    else if ((k == 0x37 && !shift) || k == 0x63)
+        c = '.';
+    else if (k == 0x2a && typed_length)             /* rub out */
+        typed[--typed_length] = 0;
+    else if (k == 0x28 || k == 0x58)
+        name_done(1);
+    else if (k == 0x29)
+        name_done(0);
+    if (c && typed_length < BACKUP_NAME_MOST) {
+        typed[typed_length++] = c;
+        typed[typed_length] = 0;
+    }
+    changed = 1;
+}
+
 void menu_key(const uint8_t report[8])
 {
     key_held = 0;
@@ -653,6 +724,10 @@ void menu_key(const uint8_t report[8])
         if (!on || crash)
             continue;
         touched();
+        if (naming) {
+            name_key(k, report[0] & 0x22);
+            continue;
+        }
         if (files_running()) {                          /* only Esc, which stops it */
             if (k == 0x29)
                 files_stop();
@@ -704,6 +779,16 @@ void menu_mouse(int buttons, int dx, int dy)
         held = buttons & 1;
         return;
     }
+    if (naming) {                                   /* left: as Enter; right: as Esc */
+        static int right;
+        if ((buttons & 1) && !held)
+            name_done(1);
+        else if ((buttons & 2) && !right)
+            name_done(0);
+        right = buttons & 2;
+        held = buttons & 1;
+        return;
+    }
     if (dx || dy || (buttons & 1))
         touched();
     px += dx;
@@ -729,6 +814,13 @@ void menu_pad(int pad, uint16_t state)
         return;
     if (pressed)
         touched();
+    if (naming) {                                   /* a gamepad cannot type: fire takes the numbered name */
+        if (pressed & (PAD_FIRE | PAD_PLAY))
+            name_done(1);
+        else if (pressed & PAD_LEFT)
+            name_done(0);
+        return;
+    }
     if (pressed & PAD_UP)
         move(-1);
     if (pressed & PAD_DOWN)
@@ -880,6 +972,20 @@ void menu_draw(void)
         changed = 0;
         return;
     }
+    if (naming) {
+        scene_line("name this backup", 70, 2, TEXT, 0);
+        screen_fill(LEFT, MONITOR_Y + 105, WIDE, ROW + 4, PICKED);
+        char shown_name[BACKUP_NAME_MOST + 2];
+        memcpy(shown_name, typed, (size_t)typed_length);
+        shown_name[typed_length] = '_';
+        shown_name[typed_length + 1] = 0;
+        scene_line(shown_name, 112, 2, UNDER, 0);
+        scene_line(typed_length ? "Enter: back up" : "Enter: back up, numbered", 160, 2, FAINT, 0);
+        scene_line("Esc: cancel", 188, 2, FAINT, 0);
+        screen_show(-1, -1);
+        changed = 0;
+        return;
+    }
     for (int i = 0; i < count; i++) {
         if (row_y(i) < 0)
             continue;
@@ -895,6 +1001,14 @@ void menu_draw(void)
                 screen_fill(LEFT + 11 - row, top() + 8 + row, 2 + 2 * row, 1, FAINT);
             if (scroll < count - FOOT - shown())
                 screen_fill(LEFT + 11 - row, top() + shown() * ROW - 10 - row, 2 + 2 * row, 1, FAINT);
+        }
+    }
+    if (restoring == 1 && count - 1 > LIST_SHOWN) {       /* there are more above, or below */
+        for (int row = 0; row < 8; row++) {
+            if (list_scroll > 0)
+                screen_fill(LEFT + 11 - row, top() + 8 + row, 2 + 2 * row, 1, FAINT);
+            if (list_scroll < count - 1 - LIST_SHOWN)
+                screen_fill(LEFT + 11 - row, top() + LIST_SHOWN * ROW - 10 - row, 2 + 2 * row, 1, FAINT);
         }
     }
     const char *note = *answer ? answer : setup && *files_status() ? files_status() :

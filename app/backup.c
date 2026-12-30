@@ -2,9 +2,12 @@
  *
  * The whole NAND into one file on the stick, the same kind of file trapdoor-linux's installer saves and restores (its
  * installer/thea-install.c and init): 4096 blocks of 64 raw pages of 2176 bytes, correctable bit errors corrected, bad
- * blocks as zeros, with .sha256, .details and .unchecked beside it. The NAND is only read. The file is written as
- * backup-....raw.part, read back from the stick and compared, and only then given its name; a backup that is there
- * already is never written over.
+ * blocks as zeros. It is trapdoor/backups/backup-NAME.raw, with its checksum and the rest in backup-NAME.txt. The NAND
+ * is only read. The file is written as backup-NAME.raw.part, read back from the stick and compared, and only then given
+ * its name; a backup that is there already is never written over.
+ *
+ * Backups made before, and by trapdoor-linux's installer, are in trapdoor/ or at the top of the stick with .sha256,
+ * .details, .unchecked and perhaps .label beside them: those are listed and restored too.
  */
 #include <string.h>
 #include "backup.h"
@@ -32,9 +35,13 @@ static char unchecked[0x10000];
 static unsigned unchecked_length;
 
 static enum { IDLE, COPY, CHECK, COMPARE } state;
+/* where backups are looked for; new ones go in the first */
+static const char *const places[] = { "trapdoor/backups/", "trapdoor/", "" };
 static struct {
     char name[80], label[30];
+    const char *folder;
 } found[BACKUPS_MOST];
+static char asked[BACKUP_NAME_MOST + 2];    /* the name typed, or "" */
 static int found_count;
 static int want_list, want_compare = -1;
 static uint32_t differ;
@@ -47,7 +54,7 @@ static uint64_t began;
 static uint64_t t_nand, t_write;       /* counter ticks spent reading the NAND (decoding too) and writing */
 static struct { uint32_t clean, fixed, bits, blank, unchecked, unsteady, bad; } tally;
 static uint8_t chip[8];
-static char folder[16], name[80], path[112], why[64];
+static char name[80], path[112], why[64];
 static char status[96];
 static int changed, shown = -1;
 
@@ -152,60 +159,85 @@ static char *machine(char *to)
 #endif
 }
 
-static int has_backup(const char *in)
+static int ends(const char *s, const char *ending)
+{
+    int n = (int)strlen(s), m = (int)strlen(ending);
+    return n >= m && !strcmp(s + n - m, ending);
+}
+
+/* a new backup's folder, plus the name's stem (the name without ".raw"), plus ending */
+static void beside(char *to, const char *folder, const char *file_name, const char *ending)
+{
+    char *end = put(put(to, folder), file_name);
+    put(end - 4, ending);
+}
+
+/* the number for a backup nobody named: one more than the highest there is, 1 when there is none */
+static int next_number(void)
 {
     share_entry_t root, dir, entry;
     share_dir_t at_dir;
+    int most = 0;
 
     share_root(&root);
-    if (share_lookup(&root, in, &dir) != 1 || share_dir_open(&dir, &at_dir))
-        return 0;
+    if (share_lookup(&root, places[0], &dir) != 1 || share_dir_open(&dir, &at_dir))
+        return 1;
     while (share_dir_next(&at_dir, &entry) == 1) {
-        size_t n = strlen(entry.name);
-        if (!entry.directory && n > 4 && !memcmp(entry.name, "backup", 6) && !memcmp(entry.name + n - 4, ".raw", 4))
-            return 1;
+        if (entry.directory || memcmp(entry.name, "backup-", 7))
+            continue;
+        const char *p = entry.name + 7;
+        int n = 0;
+        while (*p >= '0' && *p <= '9' && n < 100000)
+            n = n * 10 + (*p++ - '0');
+        if ((*p == '-' || *p == '.') && n > most)
+            most = n;
     }
-    return 0;
+    return most + 1;
 }
 
-/* where backups are: in trapdoor/, unless it has none and the top of the stick does, as when the folder is there
- * only for the apps */
-static void backup_folder(void)
-{
-    put(folder, there("trapdoor") == 1 && (has_backup("trapdoor") || !has_backup("")) ? "trapdoor/" : "");
-}
-
-/* a name no file has yet: backup-ID.raw, then -2, -3 ... */
+/* make the folder, and settle the name: 0, or -1 with the reason said */
+static void fail(const char *what);
 static int choose_name(void)
 {
-    char *end;
+    char *end = put(name, "backup-");
 
-    backup_folder();
-    for (int n = 1; n < 100; n++) {
-        end = machine(put(name, "backup-"));
-        if (n > 1)
-            end = number(put(end, "-"), n);
-        put(end, ".raw");
-        put(put(path, folder), name);
-        int found = there(path);
-        if (found < 0)
+    for (const char *p = asked; *p; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '-' ||
+              *p == '_' || *p == '.')) {
+            fail("that name cannot be used");
             return -1;
-        if (!found)
-            return 0;
-    }
-    return -1;
-}
-
-/* a small file beside the backup */
-static int sidecar(const char *ending, const char *data, unsigned length)
-{
-    char p[128];
-    h6_job_t j;
-
-    put(put(put(p, folder), name), ending);
-    if (h6_stream_begin(&j, usb_h6_disk, p, why, sizeof why) || h6_stream_write(&j, data, length, why, sizeof why))
+        }
+    if (strlen(asked) > BACKUP_NAME_MOST) {
+        fail("that name is too long");
         return -1;
-    return h6_stream_end(&j, why, sizeof why);
+    }
+    if (*asked)
+        end = put(end, asked);
+    else {
+        const char *holds = install_holds_ours() ? "-trapdoor" : "-stock";
+        end = put(number(end, (uint64_t)next_number()), holds);
+    }
+    put(end, ".raw");
+
+    if (h6_make_dir(usb_h6_disk, "trapdoor", why, sizeof why) || share_open(stick_read) ||
+        h6_make_dir(usb_h6_disk, "trapdoor/backups", why, sizeof why) || share_open(stick_read)) {
+        fail("cannot make trapdoor/backups on the stick");
+        return -1;
+    }
+    put(put(path, places[0]), name);
+    int raw_there = there(path);
+    char other[112];
+    beside(other, places[0], name, ".txt");
+    int text_there = there(other);
+    if (raw_there < 0 || text_there < 0) {
+        fail("cannot read the stick");
+        return -1;
+    }
+    if (raw_there || text_there) {
+        fail("that name is taken: choose another");
+        return -1;
+    }
+    return 0;
 }
 
 /* Ask the stick to store what it holds. Many refuse the command, having nothing to store: that is no failure, and the
@@ -352,19 +384,11 @@ static void progress(const char *what)
 
 /* ---- comparing a backup with the NAND ---- */
 
-static int ends(const char *s, const char *ending)
-{
-    int n = (int)strlen(s), m = (int)strlen(ending);
-    return n >= m && !strcmp(s + n - m, ending);
-}
-
-/* a small text file on the stick, as a string: its length, or -1 */
-static int text_file(const char *file_name, const char *ending, char *to, int most)
+/* the start of a small text file on the stick, as a string: its length, or -1 */
+static int text_file(const char *p, char *to, int most)
 {
     share_entry_t root, entry;
-    char p[128];
 
-    put(put(put(p, folder), file_name), ending);
     share_root(&root);
     if (share_lookup(&root, p, &entry) != 1)
         return -1;
@@ -373,6 +397,26 @@ static int text_file(const char *file_name, const char *ending, char *to, int mo
         return -1;
     to[n] = 0;
     return n;
+}
+
+/* the checksum a backup came with, 64 characters and a 0 into sum: 1 from its .txt, 2 from a .sha256 of before, 0 none */
+static int checksum(const char *folder, const char *file_name, char *sum_text)
+{
+    char p[128], text[128];
+
+    beside(p, folder, file_name, ".txt");
+    if (text_file(p, text, sizeof text) >= 71 && !memcmp(text, "sha256=", 7)) {
+        memcpy(sum_text, text + 7, 64);
+        sum_text[64] = 0;
+        return 1;
+    }
+    put(put(put(p, folder), file_name), ".sha256");
+    if (text_file(p, text, sizeof text) >= 64) {
+        memcpy(sum_text, text, 64);
+        sum_text[64] = 0;
+        return 2;
+    }
+    return 0;
 }
 
 /* backup*.raw files that have a checksum beside them */
@@ -390,50 +434,61 @@ static void list(void)
         say("FAILED: cannot read the stick");
         return;
     }
-    backup_folder();
-    share_root(&root);
-    if (share_lookup(&root, folder, &dir) != 1 || share_dir_open(&dir, &at_dir)) {
-        say("FAILED: cannot read the stick");
-        return;
-    }
-    while (found_count < BACKUPS_MOST && share_dir_next(&at_dir, &entry) == 1) {
-        if (entry.directory || strlen(entry.name) >= sizeof found->name || !ends(entry.name, ".raw") ||
-            memcmp(entry.name, "backup", 6))
+    for (unsigned where = 0; where < sizeof places / sizeof *places; where++) {
+        int first = found_count;
+        share_root(&root);
+        if (share_lookup(&root, places[where], &dir) != 1 || share_dir_open(&dir, &at_dir))
             continue;
-        put(found[found_count].name, entry.name);
-        found_count++;
-    }
-    int kept = 0;
-    for (int i = 0; i < found_count; i++) {
-        char text[128];
-        if (text_file(found[i].name, ".sha256", text, sizeof text) < 64)
-            continue;
-        if (kept != i)
-            put(found[kept].name, found[i].name);
-        /* the owner's label if there is one, else the end of the name, which tells them apart */
-        int n = text_file(found[kept].name, ".label", text, 29);
-        while (n > 0 && (text[n - 1] == '\n' || text[n - 1] == '\r' || text[n - 1] == ' '))
-            text[--n] = 0;
-        int length = (int)strlen(found[kept].name) - 4;     /* without ".raw" */
-        if (n <= 0) {
-            const char *tail = found[kept].name + (length > 12 ? length - 12 : 0);
-            char *end = put(text, "backup ..");
-            while (*tail && *tail != '.')
-                *end++ = *tail++;
-            *end = 0;
+        while (found_count < BACKUPS_MOST && share_dir_next(&at_dir, &entry) == 1) {
+            if (entry.directory || strlen(entry.name) >= sizeof found->name || !ends(entry.name, ".raw") ||
+                memcmp(entry.name, "backup", 6))
+                continue;
+            put(found[found_count].name, entry.name);
+            found_count++;
         }
-        put(found[kept].label, text);
-        kprintf("backup %d: %s%s (%s)\n", kept, folder, found[kept].name, found[kept].label);
-        kept++;
+        /* now that the folder has been gone through: keep those with a checksum, and name them */
+        int kept = first;
+        for (int i = first; i < found_count; i++) {
+            char text[128], sum_text[65];
+            int kind = checksum(places[where], found[i].name, sum_text);
+            if (!kind)
+                continue;
+            if (kept != i)
+                put(found[kept].name, found[i].name);
+            found[kept].folder = places[where];
+            /* the name it was given; for one from before, the owner's label or else the end of the file's name */
+            int length = (int)strlen(found[kept].name) - 4;     /* without ".raw" */
+            int n = 0;
+            if (kind == 1 && length > 7) {
+                for (const char *p = found[kept].name + 7; n < length - 7 && n < (int)sizeof found->label - 1; n++)
+                    text[n] = p[n];
+                text[n] = 0;
+            } else {
+                char p[128];
+                put(put(put(p, places[where]), found[kept].name), ".label");
+                n = text_file(p, text, sizeof found->label);
+                while (n > 0 && (text[n - 1] == '\n' || text[n - 1] == '\r' || text[n - 1] == ' '))
+                    text[--n] = 0;
+            }
+            if (n <= 0) {
+                const char *tail = found[kept].name + (length > 12 ? length - 12 : 0);
+                char *end = put(text, "backup ..");
+                while (*tail && *tail != '.')
+                    *end++ = *tail++;
+                *end = 0;
+            }
+            put(found[kept].label, text);
+            kprintf("backup %d: %s%s (%s)\n", kept, places[where], found[kept].name, found[kept].label);
+            kept++;
+        }
+        found_count = kept;
     }
-    found_count = kept;
-    say(kept ? "pick one: nothing is written" : "no backup on this stick");
+    say(found_count ? "pick one: nothing is written" : "no backup on this stick");
 }
 
 static void compare(int i)
 {
     const char *not;
-    char text[128];
     share_entry_t root;
 
     if (i < 0 || i >= found_count) {
@@ -445,14 +500,12 @@ static void compare(int i)
         return;
     }
     blocks = nand_blocks();
-    put(put(path, folder), found[i].name);
-    if (share_open(stick_read) || text_file(found[i].name, ".sha256", text, sizeof text) < 64 ||
+    put(put(path, found[i].folder), found[i].name);
+    if (share_open(stick_read) || !checksum(found[i].folder, found[i].name, wanted_sum) ||
         (share_root(&root), share_lookup(&root, path, &file) != 1)) {
         fail("cannot read the backup");
         return;
     }
-    memcpy(wanted_sum, text, 64);
-    wanted_sum[64] = 0;
     if (file.size != (uint64_t)blocks * BLOCK_RAW) {
         fail("that file is not the size of a backup");
         return;
@@ -552,17 +605,14 @@ static void compare_step(void)
 
 const char *backup_open(int i, char *sum_text)
 {
-    char text[128];
     share_entry_t root;
 
     if (i < 0 || i >= found_count)
         return "no such backup";
-    put(put(path, folder), found[i].name);
-    if (share_open(stick_read) || text_file(found[i].name, ".sha256", text, sizeof text) < 64 ||
+    put(put(path, found[i].folder), found[i].name);
+    if (share_open(stick_read) || !checksum(found[i].folder, found[i].name, sum_text) ||
         (share_root(&root), share_lookup(&root, path, &file) != 1))
         return "cannot read the backup";
-    memcpy(sum_text, text, 64);
-    sum_text[64] = 0;
     if (file.size != (uint64_t)nand_blocks() * BLOCK_RAW)
         return "that file is not the size of a backup";
     return 0;
@@ -625,9 +675,15 @@ const char *backup_label(int i)
     return found[i].label;
 }
 
-void backup_start(void)
+void backup_start(const char *as)
 {
     if (state == IDLE && !want_start) {
+        int n = 0;
+        while (as[n] && n < (int)sizeof asked - 1) {
+            asked[n] = as[n];
+            n++;
+        }
+        asked[n] = 0;
         want_start = 1;
         say("starting");
     }
@@ -654,10 +710,8 @@ static void start(void)
         fail("the stick has no FAT32 or exFAT volume");
         return;
     }
-    if (choose_name()) {
-        fail("cannot read the stick");
+    if (choose_name())
         return;
-    }
     char part[128];
     put(put(part, path), ".part");
     if (h6_stream_begin(&job, usb_h6_disk, part, why, sizeof why)) {
@@ -729,6 +783,23 @@ static void copy_step(void)
     state = CHECK;
 }
 
+/* the .txt beside the backup: the checksum first, where it is looked for, the rest for whoever reads it */
+static int write_text(const char *head, unsigned head_length)
+{
+    static const char pages[] = "\npages saved as read, without error correction (block page):\n";
+    char p[128];
+    h6_job_t j;
+
+    beside(p, places[0], name, ".txt");
+    if (h6_stream_begin(&j, usb_h6_disk, p, why, sizeof why) ||
+        h6_stream_write(&j, head, head_length, why, sizeof why))
+        return -1;
+    if (unchecked_length && (h6_stream_write(&j, pages, sizeof pages - 1, why, sizeof why) ||
+                             h6_stream_write(&j, unchecked, unchecked_length, why, sizeof why)))
+        return -1;
+    return h6_stream_end(&j, why, sizeof why);
+}
+
 static void finish(void)
 {
     char part[128], text[1024], *end;
@@ -741,27 +812,25 @@ static void finish(void)
         return;
     }
     sha256_end(&sha, digest);
-    end = put(put(put(hex(text, digest, 32), "  "), name), "\n");
-    if (sidecar(".sha256", text, (unsigned)(end - text))) {
-        fail("could not write the checksum file");
-        return;
-    }
-    end = put(number(text, tally.clean), " pages good as read\n");
+    end = put(text, "sha256=");
+    end = put(hex(end, digest, 32), "\nmachine=");
+    end = put(machine(end), "\nNAND chip id=");
+    end = put(hex(end, chip, 8), "\nmade by trapdoor, in the boot loader\n\n");
+    end = put(number(end, tally.clean), " pages good as read\n");
     end = put(number(put(number(end, tally.fixed), " pages repaired by error correction ("), tally.bits),
               " bits): normal for NAND\n");
     end = put(number(end, tally.blank), " blank pages\n");
     end = put(number(put(number(end, tally.unchecked), " pages in a format without error correction this tool "
               "reads, saved as 5 reads agreed ("), tally.unsteady), " unsteady)\n");
     end = put(number(end, tally.bad), " bad blocks left out\n");
-    end = put(hex(put(end, "NAND chip id: "), chip, 8), "\nmade by trapdoor, in the boot loader\n");
     kprintf("%s", text);
-    if (sidecar(".details", text, (unsigned)(end - text)) || sidecar(".unchecked", unchecked, unchecked_length)) {
+    if (write_text(text, (unsigned)(end - text))) {
         fail(why);
         return;
     }
     flush();
     char s[sizeof status];
-    put(number(put(s, "done and checked, "), seconds() - began), " s");
+    end = put(number(put(put(s, name + 7) - 4, ": done and checked, "), seconds() - began), " s");
     kprintf("backup: %d s in all\n", (int)(seconds() - began));
     say(s);
     kprintf("backup: saved as %s\n", path);

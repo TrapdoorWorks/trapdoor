@@ -2,13 +2,16 @@
 #ifndef BACKUP_H
 #define BACKUP_H
 
-/* Back the whole NAND up to the stick, a step at a time so that the keyboard stays alive. */
-void backup_start(void);
+/* Back the whole NAND up to the stick, a step at a time so that the keyboard stays alive. It is saved as
+ * trapdoor/backups/backup-NAME.raw, with backup-NAME.txt beside it. NAME "": the next number and what the NAND holds,
+ * such as "3-stock". A name that is taken is refused: no backup is written over. */
+#define BACKUP_NAME_MOST    28          /* letters, digits, '-', '_' and '.' */
+void backup_start(const char *as);
 void backup_step(void);             /* call often; returns at once when nothing is going on */
 void backup_stop(void);
 
 /* Comparing a backup on the stick with the NAND, the first half of a restore: nothing is written anywhere. */
-#define BACKUPS_MOST    5
+#define BACKUPS_MOST    32
 void backup_list(void);                 /* look on the stick; the list is there once backup_changed() says so */
 int backup_count(void);
 const char *backup_label(int i);        /* short, for the menu */

@@ -20,7 +20,7 @@ static const char help[] =
     "nand id           the NAND's maker and type\n"
     "nand page PAGE    one page, decoded\n"
     "nand sum BLOCK [COUNT]   a checksum of each block, as in a backup\n"
-    "backup [stop]     the NAND to the stick\n"
+    "backup [NAME|stop] the NAND to the stick\n"
     "compare [N]       list the backups; check number N against the NAND\n"
     "crash             crash on purpose, to see the report\n"
     "power             as the power button: switch the menu on or off\n"
@@ -104,7 +104,7 @@ static void run(char *line)
         if (same(first, "stop"))
             backup_stop();
         else
-            backup_start();
+            backup_start(first);
     } else if (same(command, "compare")) {
         if (has_a)
             backup_compare((int)a);

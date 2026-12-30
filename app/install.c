@@ -345,6 +345,19 @@ static void step_write(void)
     say(removing ? "trapdoor removed: stock starts as before" : "installed. unplug to start from the NAND", 1);
 }
 
+int install_holds_ours(void)
+{
+    if (state != IDLE || nand_blocks() < PACKAGE_FIRST + PACKAGE_BLOCKS)
+        return 0;
+    for (uint32_t k = 0; k < PACKAGE_BLOCKS; k++)
+        for (unsigned p = 0; p < NAND_PPB; p++) {
+            uint8_t *to = current + ((size_t)k * NAND_PPB + p) * NAND_PAGE;
+            if (backup_chip_page(PACKAGE_FIRST + k, p, to))
+                memset(to, 0, NAND_PAGE);
+        }
+    return !package_read(current, now, now_tags) && package_is_ours(now);
+}
+
 void install_request(int remove)
 {
     if (state == READY)

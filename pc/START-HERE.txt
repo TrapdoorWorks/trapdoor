@@ -61,8 +61,10 @@ YOU NEED
 
 3. BACK UP (do this first)
 
-  Start over FEL, then: Tools, Backup. Wait until it says it has finished and checked the file.
-  Then take the stick to the PC and COPY everything in its trapdoor folder that starts with "backup-" somewhere safe.
+  Start over FEL, then: Tools, Backup. Type a name for it, such as stock-1.0.5, and press Enter (or just press Enter,
+  and it is numbered). Wait until it says it has finished and checked the file.
+  Then take the stick to the PC and COPY the trapdoor\backups folder somewhere safe. Each backup is two files,
+  backup-NAME.raw and backup-NAME.txt: keep them together. Renaming both renames the backup on the machine too.
   A backup is your machine's own software and licences: do not share it. It is your way back.
 
 
@@ -92,7 +94,7 @@ USING THE MENU
     Power on after restore   when power comes back, go on without the power button (not yet confirmed on a machine)
 
   Tools:
-    Backup            saves the whole machine to the stick
+    Backup            saves the whole machine to the stick, in trapdoor\backups
     Restore           writes a backup back. It first shows what differs; hold for 3 seconds to write
     Export            copies your Kickstarts, disks and built-in games to TheA1200Export on the stick.
                       They are licensed to you: do not share them

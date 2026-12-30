@@ -12,7 +12,7 @@ The first screen lists what can be started: **The A1200** (stock) and the apps o
 
 | Under Tools | |
 |---|---|
-| Backup | saves the whole NAND to the stick and checks the file against what it read |
+| Backup | saves the whole NAND to the stick, under a name you type, and checks the file against what it read |
 | Restore | writes back the blocks that differ |
 | Export | copies the owner's Kickstarts, disk images and built-in games, and stock's kernel and ramdisk, to `TheA1200Export` on the stick. They are licensed to the owner: do not share them |
 | Install | writes the boot loader to the NAND, so that the machine needs no PC ([docs/install.md](docs/install.md)) |

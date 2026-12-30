@@ -9,6 +9,8 @@
 void install_request(int remove);
 void install_confirm(void);
 void install_step(void);
+/* blocks 8 to 17 hold a loader of ours: 1, or 0 (also when they cannot be told). Call nand_open() first */
+int install_holds_ours(void);
 void install_stop(void);        /* the checking only: writing is not to be broken off */
 void install_forget(void);      /* what was planned is not to be written */
 int install_running(void);      /* 0, 1 reading only, 2 writing */
