@@ -11,6 +11,7 @@
 #include "console.h"
 #include "install.h"
 #include "menu.h"
+#include "network.h"
 #include "pad_h6.h"
 #include "prefs.h"
 #include "restore.h"
@@ -106,8 +107,15 @@ static int on;                      /* switched on with the power button */
 static struct prefs prefs = { .delay = 5 };
 static int configuring;             /* the Settings page is up (with setup set) */
 static int to_save, have_stick;
-static char row_text[4][48];
-static const char *config_items[] = { row_text[0], row_text[1], row_text[2], row_text[3], "Back" };
+static char row_text[5][48];
+static const char *config_items[] = { row_text[0], row_text[1], row_text[2], row_text[3], row_text[4],
+                                      "Back" };
+static int networking;              /* the Network page is up, behind Settings (configuring stays set) */
+static char net_text[3][48];
+static const char *net_items[] = { net_text[0], net_text[1], net_text[2], "Back" };
+static int typing_password;         /* 1: a new password is being typed; 2: and FTP is to go on with it */
+static char password[NETWORK_PASSWORD_MOST + 1];
+static int password_length;
 static uint64_t counting;           /* counter value when the count to an automatic start began, 0 when none */
 static int stopped_counting;        /* by hand, until the menu is next switched on */
 static int count_shown = -1;
@@ -116,15 +124,18 @@ static char count_text[40];
 static int launching = -1;          /* the app to start, until main.c takes it */
 static int power_back;              /* power has just come back, and the stick has not been asked yet */
 
+static void password_done(int go);
+
 void menu_power(void)
 {
-    if ((backup_running() || files_running()) && on)         /* no standby in the middle of a backup: it would look switched off */
+    if ((backup_running() || files_running() || network_receiving()) && on)         /* no standby in the middle of a backup: it would look switched off */
         return;
     on = !on;
     flying = 0;
     inserted = 0;
     looking = 0;
     naming = 0;
+    password_done(0);
     stopped_counting = 0;
     counting = 0;
     count_shown = -1;
@@ -177,6 +188,10 @@ static void config_fill(void)
     text(row_text[1], "After: ", seconds);
     text(row_text[2], "Remember last: ", prefs.remember ? "yes" : "no");
     text(row_text[3], "Power on after restore: ", prefs.poweron ? "yes" : "no");
+    text(row_text[4], "Network: ", network_address());
+    text(net_text[0], "Cable: ", network_address());
+    text(net_text[1], "Password: ", network_has_password() ? "set" : "not set");
+    text(net_text[2], "File access (FTP): ", network_ftp() ? "on" : "off");
 }
 
 /* the next choice of what a row holds */
@@ -268,7 +283,7 @@ static void move(int by)
 static void page(int second)
 {
     int configuring_was = configuring;
-    configuring = 0;
+    configuring = networking = 0;
     if (!second)
         backup_forget(), files_forget();    /* leaving Tools: what was said there goes with it */
     setup = second;
@@ -336,11 +351,71 @@ static void config_page(void)
 {
     backup_forget(), files_forget();
     setup = configuring = 1;
+    networking = 0;
     config_fill();
     items = config_items;
     count = COUNT(config_items);
     at = 0;
     answer = have_stick ? "" : "put a stick in to keep these";
+    changed = 1;
+}
+
+static void network_page(void)
+{
+    networking = 1;
+    config_fill();
+    items = net_items;
+    count = COUNT(net_items);
+    at = 0;
+    answer = have_stick ? "" : "put a stick in for file access";
+    changed = 1;
+}
+
+/* the password's page is done with: take it, or not. It is wiped here either way */
+static void password_done(int go)
+{
+    int then_on = typing_password == 2;
+
+    if (!typing_password)
+        return;
+    if (go) {
+        if (network_set_password(password)) {
+            answer = "at least 8 characters";
+            changed = 1;
+            return;                                 /* go on typing */
+        }
+        if (then_on)
+            network_set_ftp(1);
+    }
+    typing_password = 0;
+    password_length = 0;
+    for (unsigned i = 0; i < sizeof password; i++)
+        ((volatile char *)password)[i] = 0;
+    answer = "";
+    config_fill();
+    changed = 1;
+}
+
+static void network_choose(void)
+{
+    answer = "";
+    changed = 1;
+    if (at == count - 1) {
+        config_page();
+        at = 4;                                     /* "Network" is where we were */
+    } else if (at && !have_stick) {
+        answer = "put a stick in first";            /* the settings are kept on it, and it is what is served */
+    } else if (at == 1 || (at == 2 && !network_has_password())) {
+        typing_password = at;
+    } else if (at == 2) {
+        network_set_ftp(!network_ftp());
+        config_fill();
+    }
+}
+
+void menu_network(void)
+{
+    config_fill();
     changed = 1;
 }
 
@@ -381,9 +456,15 @@ static void start_system(int i)
 
 static void choose(void)
 {
+    if (networking) {
+        network_choose();
+        return;
+    }
     if (configuring) {
         if (at == count - 1)
             page(0);
+        else if (at == 4)
+            network_page();
         else
             config_change(at);
         return;
@@ -551,9 +632,11 @@ void menu_prefs(const struct prefs *p, int stick)
     else
         prefs_default(&prefs);
     to_save = 0;
+    if (!stick)
+        password_done(0);                       /* nowhere to keep it */
     if (configuring) {
         config_fill();
-        answer = stick ? "" : "put a stick in to keep these";
+        answer = stick ? "" : networking ? "put a stick in for file access" : "put a stick in to keep these";
     } else if (first_page()) {
         boot_fill();
     }
@@ -596,7 +679,7 @@ static void count_down(void)
     for (int i = 0; i < boot_count - FOOT; i++)
         if (prefs.autostart[0] && prefs_same(boot_list[i], prefs.autostart))
             target = i;
-    if (!on || crash || stopped_counting || !first_page() || target < 0 || backup_running() || files_running()) {
+    if (!on || crash || stopped_counting || !first_page() || target < 0 || backup_running() || files_running() || network_receiving()) {
         counting = 0;
         count_shown = -1;
         return;
@@ -766,6 +849,39 @@ static void name_key(uint8_t k, int shift)
     changed = 1;
 }
 
+/* a key while the password is typed: every printable character of a US keyboard */
+static void password_key(uint8_t k, int shift)
+{
+    static const char plain[] = "1234567890", shifted[] = "!@#$%^&*()";
+    static const char more[] = "-=[]\\\\;'`,./", more_shifted[] = "_+{}||:\"~<>?";
+    char c = 0;
+
+    if (k >= 0x04 && k <= 0x1d)
+        c = (char)((shift ? 'A' : 'a') + k - 0x04);
+    else if (k >= 0x1e && k <= 0x27)
+        c = (shift ? shifted : plain)[k - 0x1e];
+    else if (k >= 0x59 && k <= 0x62)                /* the keypad */
+        c = plain[k - 0x59];
+    else if (k >= 0x2d && k <= 0x38)
+        c = (shift ? more_shifted : more)[k - 0x2d];
+    else if (k == 0x64)                             /* the key beside the left shift */
+        c = shift ? '|' : '\\';
+    else if (k == 0x2c)
+        c = ' ';
+    else if (k == 0x2a && password_length)          /* rub out */
+        password[--password_length] = 0;
+    else if (k == 0x28 || k == 0x58)
+        password_done(1);
+    else if (k == 0x29)
+        password_done(0);
+    if (c && password_length < NETWORK_PASSWORD_MOST) {
+        password[password_length++] = c;
+        password[password_length] = 0;
+        answer = "";
+    }
+    changed = 1;
+}
+
 void menu_key(const uint8_t report[8])
 {
     key_held = 0;
@@ -783,6 +899,15 @@ void menu_key(const uint8_t report[8])
         touched();
         if (naming) {
             name_key(k, report[0] & 0x22);
+            continue;
+        }
+        if (network_receiving()) {                      /* only Esc, which stops it */
+            if (k == 0x29)
+                network_stop();
+            continue;
+        }
+        if (typing_password) {
+            password_key(k, report[0] & 0x22);
             continue;
         }
         if (files_running()) {                          /* only Esc, which stops it */
@@ -808,7 +933,10 @@ void menu_key(const uint8_t report[8])
             move(1);
         else if (first_page() && (k == 0x51 || k == 0x50))      /* down, left */
             move(-1);
-        else if (k == 0x29 && configuring)
+        else if (k == 0x29 && networking) {
+            config_page();
+            at = 4;
+        } else if (k == 0x29 && configuring)
             page(0);
         else if (k == 0x29 && setup)
             page(0);
@@ -846,8 +974,14 @@ static int row_at(int x, int y)
 void menu_mouse(int buttons, int dx, int dy)
 {
     button_held = buttons & 1;
-    if (crash || !on || backup_running() || files_running()) {
+    if (crash || !on || backup_running() || files_running() || network_receiving()) {
         held = buttons & 1;
+        return;
+    }
+    if (typing_password) {                          /* a click does nothing: the hands are on the keyboard */
+        if ((buttons & 2) && !(held & 2))
+            password_done(0);
+        held = buttons & 3;
         return;
     }
     if (naming) {                                   /* left: as Enter; right: as Esc */
@@ -897,8 +1031,13 @@ void menu_pad(int pad, uint16_t state)
     uint16_t pressed = state & ~pad_was;
     pad_was = state;
     fire_held = (state & (PAD_FIRE | PAD_PLAY)) != 0;
-    if (crash || !on || backup_running() || files_running())
+    if (crash || !on || backup_running() || files_running() || network_receiving())
         return;
+    if (typing_password) {
+        if (pressed & PAD_LEFT)
+            password_done(0);
+        return;
+    }
     if (pressed)
         touched();
     if (naming) {                                   /* a gamepad cannot type: fire takes the numbered name */
@@ -996,6 +1135,26 @@ static void key_hints(void)
                 screen_fill(cx - 10 + column, y + 13 - column, 1, 1 + 2 * column, TEXT);
         }
     }
+}
+
+/* The monitor's own lettering has capitals only, so the password is shown in the other one: to be seen as it is typed,
+ * for it cannot be read anywhere later */
+static void draw_password(void)
+{
+    char shown[NETWORK_PASSWORD_MOST + 2];
+    const char *from = shown;
+
+    memcpy(shown, password, (size_t)password_length);
+    shown[password_length] = '_';
+    shown[password_length + 1] = 0;
+    while (screen_text_width(from, 0) > WIDE - 16)      /* its end, when it is too long */
+        from++;
+    scene_line("password for file access", 70, 2, TEXT, 0);
+    screen_fill(LEFT, MONITOR_Y + 105, WIDE, ROW + 4, PICKED);
+    screen_text(MONITOR_X + (MONITOR_W - screen_text_width(from, 0)) / 2, MONITOR_Y + 109, from, 0, UNDER);
+    scene_line(*answer ? answer : "at least 8 characters", 150, 2, *answer ? PICKED : FAINT, 0);
+    scene_line("Enter: set it", 178, 2, FAINT, 0);
+    scene_line("Esc: cancel", 204, 2, FAINT, 0);
 }
 
 /* what the box holds now: the systems, then the two dividers */
@@ -1135,6 +1294,22 @@ void menu_draw(void)
         changed = 0;
         return;
     }
+    if (network_receiving()) {
+        scene_line("A FILE IS ARRIVING", 90, 2, TEXT, 0);
+        note_line(network_file(), 140, PICKED);
+        scene_line(network_amount(), 165, 2, TEXT, 0);
+        scene_line("leave the stick and power in", 196, 2, FAINT, 0);
+        scene_line("esc to stop", 243, 2, FAINT, 0);
+        screen_show(-1, -1);
+        changed = 0;
+        return;
+    }
+    if (typing_password) {
+        draw_password();
+        screen_show(-1, -1);
+        changed = 0;
+        return;
+    }
     if (first_page()) {
         draw_chosen();
         key_hints();
@@ -1157,7 +1332,9 @@ void menu_draw(void)
                 screen_fill(LEFT + 11 - row, top() + LIST_SHOWN * ROW - 10 - row, 2 + 2 * row, 1, FAINT);
         }
     }
-    const char *note = *answer ? answer : setup && *files_status() ? files_status() :
+    const char *note = *answer ? answer :
+                       networking ? (network_ftp() && network_up() ? "ftp://a1200.local  any user" : "") :
+                       setup && *files_status() ? files_status() :
                        setup && *backup_status() ? backup_status() : status;
     note_line(note, setup && !restoring ? JOBS_NOTE : 220, note != status ? PICKED : FAINT);
     if (holding) {                                              /* how long still to hold */

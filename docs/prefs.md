@@ -18,6 +18,8 @@ and ignored.
 | `remember` | `yes`: what was started last is highlighted first next time (trapdoor writes the file) | `no` |
 | `poweron` | `yes`: when power comes back, go on without waiting for the power button | `no` |
 
+The network has a file of its own beside it: [network.md](network.md).
+
 ## Starting when power comes back
 
 Asked for by the user. With `poweron=yes`, applying power acts as a press of the power button: the screen comes up and

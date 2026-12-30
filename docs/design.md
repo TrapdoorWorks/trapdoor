@@ -44,6 +44,8 @@ Not proven:
 - Starting from power-on with the stick in has no serial log yet.
 - Starting when power comes back (`poweron`, [prefs.md](prefs.md)).
 
+- The network ([network.md](network.md)): QEMU only.
+
 Open:
 - Shutting stock down stalls when it was started over FEL.
 - More than one stick at a time.
@@ -53,7 +55,7 @@ Open:
 
 | Repository | What comes from it |
 |---|---|
-| `BareMetal1200` | screen drawing, USB, FAT32/exFAT, the bare metal Amiga |
+| `BareMetal1200` | screen drawing, USB, FAT32/exFAT, the network and FTP, the bare metal Amiga |
 | `trapdoor-linux` | boot chain, NAND code, backup and restore logic, the owner-facing steps |
 | `THEA1200Modding`, `booter`, `the1200-force-fel` | background only |
 

@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include "apps.h"
 #include "launch.h"
+#include "network.h"
 #include "prefs.h"
 #include "share_h6.h"
 #include "write_h6.h"
@@ -73,6 +74,23 @@ void *memcpy(void *d, const void *s, size_t n)
     while (n--)
         *a++ = *b++;
     return d;
+}
+void *memmove(void *d, const void *s, size_t n)
+{
+    volatile uint8_t *a = d;
+    const uint8_t *b = s;
+    if ((uintptr_t)a <= (uintptr_t)b)
+        return memcpy(d, s, n);
+    while (n--)
+        a[n] = b[n];
+    return d;
+}
+int strncmp(const char *a, const char *b, size_t n)
+{
+    for (; n; n--, a++, b++)
+        if (*a != *b || !*a)
+            return (uint8_t)*a - (uint8_t)*b;
+    return 0;
 }
 void *memset(void *d, int c, size_t n)
 {
@@ -245,17 +263,20 @@ void machine_as_found(void);                /* below, for the machine only */
 static struct app found[APPS_MOST];
 static int found_count;
 
-/* a stick put in or taken out: what apps there are now. Not while something else is reading it */
-static void apps_step(void)
+/* a stick put in or taken out, or its files changed over the network (again): what apps there are now. Not while
+ * something else is reading it */
+static void apps_step(int again)
 {
     static int had;
     int have = usb_h6_disk_sectors() != 0, n = 0;
 
-    if (have == had || backup_running() || restore_running() || files_running())
+    if ((have == had && !again) || backup_running() || restore_running() || files_running())
         return;
     had = have;
     static struct prefs prefs;
     int read = 0;
+    static char net_text[NETWORK_TEXT];
+    int32_t net_length = 0;
     if (have && !share_open(stick_read)) {
         static char text[PREFS_TEXT];
         share_entry_t root, file;
@@ -268,7 +289,10 @@ static void apps_step(void)
                 read = 1;
             }
         }
+        if (share_lookup(&root, NETWORK_FILE, &file) == 1 && !file.directory)
+            net_length = share_read(&file, 0, net_text, sizeof net_text);
     }
+    network_stick(net_text, net_length > 0 ? (uint32_t)net_length : 0, have);
     menu_prefs(read ? &prefs : 0, have);
 #ifndef QEMU
     if (have)
@@ -290,7 +314,7 @@ static void prefs_step(void)
 {
     static char text[PREFS_TEXT], why[64];
 
-    if (backup_running() || restore_running() || files_running())
+    if (backup_running() || restore_running() || files_running() || network_receiving())
         return;
     const struct prefs *p = menu_prefs_to_save();
     if (!p)
@@ -307,6 +331,8 @@ static void prefs_step(void)
     kprintf("prefs: saved\n");
 }
 
+static int crashed;
+
 /* the monitor's input from both places, and the screen kept up to date */
 static void serve(void)
 {
@@ -318,18 +344,25 @@ static void serve(void)
     button_poll();
     power_light();
 #endif
+    if (!crashed)
+        network_step();                         /* a crash may have left the network half way through something */
+    if (!checking && !crashed && network_files_changed())
+        apps_step(1);                           /* before menu_tick(), which may choose from the list */
     menu_tick();
     if (!checking) {
         backup_step();
         restore_step();
         install_step();                         /* after backup_step(), which lists the backups for it */
         files_step();                           /* while it copies, this comes round again through app_pump() */
-        apps_step();
+        if (!network_receiving())
+            apps_step(0);
         prefs_step();                           /* before stock_step(), which takes the stick away */
     }
     static int shown_percent;
     int moved = install_running() && install_percent() != shown_percent;
     shown_percent = install_percent();
+    if (network_changed())
+        menu_network();
     if (moved | backup_changed() | files_changed() | (have_screen && menu_changed()))
         menu_draw();
 #ifndef QEMU
@@ -354,7 +387,7 @@ static int launch(void)
 {
     int i = menu_launch();
 
-    if (i < 0 || i >= found_count || backup_running() || restore_running() || files_running())
+    if (i < 0 || i >= found_count || network_receiving() || backup_running() || restore_running() || files_running())
         return 0;
     if (menu_changed() && have_screen)
         menu_draw();
@@ -372,6 +405,7 @@ static int launch(void)
 /* from fault(), for ever after a crash: the serial port still takes commands */
 void crash_idle(void)
 {
+    crashed = 1;
     usb_h6_poll();
     serve();
 }
@@ -522,6 +556,7 @@ int main(void)
 #endif
     kprintf("USB: %d input devices\n", found);
 
+    network_init(stick_write);
     menu_status("");
 #ifndef QEMU
     power_check();

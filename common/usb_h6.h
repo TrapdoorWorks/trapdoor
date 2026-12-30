@@ -25,6 +25,8 @@ void usb_h6_power_on_ehci(void);
 
 /* the stick's size in 512-byte sectors, 0 without one */
 uint32_t usb_h6_disk_sectors(void);
+/* goes up each time a stick is set up: another number is another stick, or the same one put in again */
+uint32_t usb_h6_disk_number(void);
 
 /* a Wi-Fi adapter was found; its registers, and a wait, for wifi_h6.c */
 int usb_h6_wifi_present(void);

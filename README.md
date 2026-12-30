@@ -8,7 +8,8 @@ stays on the machine and still starts.
 ## What it does
 
 The first screen is a desk with a box of floppy disks, one for each thing that can be started: **The A1200** (stock)
-and the apps on the USB stick ([docs/apps.md](docs/apps.md)). **Settings** ([docs/prefs.md](docs/prefs.md)) and
+and the apps on the USB stick ([docs/apps.md](docs/apps.md)). **Settings** ([docs/prefs.md](docs/prefs.md),
+with the network and FTP: [docs/network.md](docs/network.md)) and
 **Tools** are the dividers at the back.
 
 | Under Tools | |
@@ -29,6 +30,7 @@ Once installed, the machine starts from the files on the stick. With no stick, t
 | `common/` | USB and lettering, from [BareMetal1200](https://github.com/TrapdoorWorks/BareMetal1200) at `9776828` |
 | `common/nand/` | page decoding and error correction, from trapdoor-linux's `kernel/nand/ftl` |
 | `common/stick/` | FAT32 and exFAT reading and writing, from BareMetal1200 |
+| `common/net/` | the network: lwIP, sockets, the FTP server and the password, from BareMetal1200 at `5857e6c` |
 | `boot/` | boot loader ([boot/README.md](boot/README.md)), from [trapdoor-linux](https://github.com/TrapdoorWorks/trapdoor-linux) at `8204f74` |
 | `pc/` | what starts it from a PC |
 | `stock-fel/` | starts stock from a PC, without its boot0 |
@@ -41,6 +43,8 @@ Once installed, the machine starts from the files on the stick. With no stick, t
     ./build.sh              # out/trapdoor.bin
     boot/build.sh work      # the boot loaders, and the stick's trapdoor/boot/ in work/boot/out/stick
     test/qemu.sh            # the menu in QEMU, with pictures of it
+    test/ftp.sh             # the FTP server on a PC, on images of sticks
+    test/network.sh         # the network and its settings page in QEMU
 
 `.github/workflows/build.yml` does the first two on GitHub, runs the tests that need no stock dump, and keeps the
 results with the run.

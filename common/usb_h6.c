@@ -1097,6 +1097,12 @@ static void stick_ready(void)
 
 static int write_now(uint32_t lba, uint32_t count, void *data);
 static int flush_now(void);
+static uint32_t stick_number;
+
+uint32_t usb_h6_disk_number(void)
+{
+    return stick_number;
+}
 
 static void stick_start(struct device *d, int in_address, int in_packet, int out_address, int out_packet)
 {
@@ -1122,6 +1128,7 @@ static void stick_start(struct device *d, int in_address, int in_packet, int out
         return;
     }
     h6_kept_forget();                           /* it may be another stick */
+    stick_number++;
     stick.slot = d->slot;
     stick.in = in;
     stick.out = out;
