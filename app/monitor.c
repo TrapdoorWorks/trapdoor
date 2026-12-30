@@ -2,9 +2,11 @@
  *
  * A few commands, typed on the serial port or in the menu's console. Numbers are hexadecimal.
  */
+#include "backup.h"
 #include "console.h"
 #include "menu.h"
 #include "monitor.h"
+#include "nand.h"
 #include "support.h"
 #include "system.h"
 #include "usb_h6.h"
@@ -14,6 +16,10 @@ static const char help[] =
     "mw ADDR VALUE     write a word\n"
     "info              where and how long the program has run\n"
     "usb               the stick\n"
+    "nand id           the NAND's maker and type\n"
+    "nand page PAGE    one page, decoded\n"
+    "nand sum BLOCK [COUNT]   a checksum of each block, as in a backup\n"
+    "backup [stop]     the NAND to the stick\n"
     "crash             crash on purpose, to see the report\n"
     "power             as the power button: switch the menu on or off\n"
     "A register whose clock is off can stop the machine dead: then only the power plug helps.\n";
@@ -65,6 +71,12 @@ static void run(char *line)
 
     if (!*command)
         return;
+    if (same(command, "nand")) {
+        uint64_t c = 0;
+        int has_c = !number(word(&line), &c);
+        nand_command(first, has_b, b, has_c, c);
+        return;
+    }
     if (same(command, "md") && has_a) {
         uint64_t count = has_b ? b : 16;
         a &= ~3UL;
@@ -86,6 +98,11 @@ static void run(char *line)
         kprintf("EL%d, counter %d s\n", exception_level(), (int)(t / f));
     } else if (same(command, "usb")) {
         kprintf("stick: %d MB\n", (int)(usb_h6_disk_sectors() / 2048));
+    } else if (same(command, "backup")) {
+        if (same(first, "stop"))
+            backup_stop();
+        else
+            backup_start();
     } else if (same(command, "power")) {
         menu_power();
     } else if (same(command, "crash")) {

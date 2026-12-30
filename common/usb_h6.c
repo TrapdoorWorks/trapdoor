@@ -770,8 +770,10 @@ static void hub_port_gone(struct device *hubdev, int p)
             devices[slot].depth > hubdev->depth && (devices[slot].route & mask) == prefix) {
             if (wifi && wifi->slot == slot)
                 wifi = 0;
-            if (stick.slot == slot)
+            if (stick.slot == slot) {
                 stick.slot = 0;
+                kprintf("[USB] stick removed\n");
+            }
             if (net.slot == slot) {
                 net.slot = 0;
                 ecm_h6_reset();          /* its own "present" flag must clear too, or a new one is refused */
@@ -846,8 +848,15 @@ void usb_h6_service_hubs(void)
         if (!d->slot || !d->is_hub)
             continue;
         for (int p = 1; p <= d->hub_ports; p++) {
-            if (control(d, 0xa3, 0, 0, p, 4) != 4)
+            /* a port that stops answering would otherwise be silent: say so, once until it answers again */
+            static uint16_t silent[SLOTS + 1];
+            if (control(d, 0xa3, 0, 0, p, 4) != 4) {
+                if (!(silent[s] & (1u << p)))
+                    kprintf("[USB] hub port %d does not answer\n", p);
+                silent[s] |= (uint16_t)(1u << p);
                 continue;
+            }
+            silent[s] &= (uint16_t)~(1u << p);
             int status = data8(0) | (data8(1) << 8);
             int change = data8(2) | (data8(3) << 8);
 
@@ -858,6 +867,7 @@ void usb_h6_service_hubs(void)
                 kprintf("[USB] hub port %d, something plugged in\n", p);
                 hub_port_connected(d, p);
             } else {
+                kprintf("[USB] hub port %d, unplugged\n", p);
                 hub_port_gone(d, p);
             }
         }
@@ -1799,16 +1809,21 @@ static void port_connected(int p)
 
 /* a root port's connect status changed, while running: bring a new device up, or notice one that left */
 /* whatever was on this root port, however deep its own hub tree went, is gone */
-static void root_gone(int p)
+static int root_gone(int p)
 {
+    int was = 0;
+
     for (int slot = 1; slot <= SLOTS; slot++)
         if (devices[slot].slot && devices[slot].root_port == p) {
+            was++;
             if (ON_EHCI(slot))
                 ehci_h6_close(EHCI_DEV(slot));
             if (wifi && wifi->slot == slot)
                 wifi = 0;
-            if (stick.slot == slot)
+            if (stick.slot == slot) {
                 stick.slot = 0;
+                kprintf("[USB] stick removed\n");
+            }
             if (net.slot == slot) {
                 net.slot = 0;
                 ecm_h6_reset();          /* its own "present" flag must clear too, or a new one is refused */
@@ -1821,6 +1836,7 @@ static void root_gone(int p)
                 }
             devices[slot].slot = 0;
         }
+    return was;
 }
 
 static void port_changed(int p)
@@ -1837,7 +1853,8 @@ static void port_changed(int p)
         port_connected(p);
         return;
     }
-    root_gone(p);
+    if (root_gone(p))                       /* an empty port reports changes too */
+        kprintf("[USB] root port %d, unplugged\n", p);
 }
 
 static void ehci_changed(int bus, int p)

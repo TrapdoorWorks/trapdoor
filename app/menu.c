@@ -3,6 +3,7 @@
  * The menu, on the monitor of an A1200 on a desk: the jobs trapdoor will do, none of them built yet, moved through with
  * keyboard, mouse or gamepad. The console takes the whole screen.
  */
+#include "backup.h"
 #include "console.h"
 #include "menu.h"
 #include "pad_h6.h"
@@ -57,8 +58,12 @@ static int on;                      /* switched on with the power button */
 
 void menu_power(void)
 {
+    if (backup_running() && on)         /* no standby in the middle of a backup: it would look switched off */
+        return;
     on = !on;
     changed = 1;
+    if (!on)
+        kprintf("standby: waiting for power button\n");
 }
 
 int menu_on(void)
@@ -127,6 +132,11 @@ static void choose(void)
         console = changed = 1;
         return;
     }
+    if (setup && at == 0) {                     /* Back up this machine */
+        backup_start();
+        changed = 1;
+        return;
+    }
     answer = "not built yet: nothing was done";
     changed = 1;
 }
@@ -147,6 +157,11 @@ void menu_key(const uint8_t report[8])
                 console = 0, changed = 1;
             else if (character(k))
                 type(character(k));
+            continue;
+        }
+        if (backup_running()) {                         /* only Esc, which stops it */
+            if (k == 0x29)
+                backup_stop();
             continue;
         }
         if (k == 0x29 && setup)                         /* Esc */
@@ -171,7 +186,7 @@ static int row_at(int x, int y)
 
 void menu_mouse(int buttons, int dx, int dy)
 {
-    if (console || !on) {
+    if (console || !on || backup_running()) {
         held = buttons & 1;
         return;
     }
@@ -193,7 +208,7 @@ void menu_pad(int pad, uint16_t state)
     (void)pad;
     uint16_t pressed = state & ~pad_was;
     pad_was = state;
-    if (console || !on)
+    if (console || !on || backup_running())
         return;
     if (pressed & PAD_UP)
         move(-1);
@@ -233,6 +248,31 @@ static void draw_console(void)
     screen_show(-1, -1);
 }
 
+/* a note on the monitor, onto a second line when one will not hold it */
+#define NOTE    32
+static void note_line(const char *text, int y, uint32_t colour)
+{
+    char first[NOTE + 1];
+    int n = 0, cut = 0;
+
+    while (text[n])
+        n++;
+    if (n <= NOTE) {
+        scene_line(text, y, 2, colour, 0);
+        return;
+    }
+    for (int i = 0; i <= NOTE; i++)             /* break at the last space that fits */
+        if (text[i] == ' ')
+            cut = i;
+    if (!cut)
+        cut = NOTE;
+    for (n = 0; n < cut; n++)
+        first[n] = text[n];
+    first[n] = 0;
+    scene_line(first, y - 18, 2, colour, 0);
+    scene_line(text + cut + (text[cut] == ' '), y, 2, colour, 0);
+}
+
 void menu_draw(void)
 {
     if (!on) {
@@ -249,12 +289,22 @@ void menu_draw(void)
     scene_draw();
     scene_line("TRAPDOOR", 14, 4, 0, 1);
     scene_line(setup ? "setup" : "start which system?", 46, 1, FAINT, 0);
+    if (backup_running()) {
+        scene_line("BACKING UP THIS MACHINE", 100, 2, TEXT, 0);
+        note_line(backup_status(), 140, PICKED);
+        scene_line("leave the stick and power in", 190, 2, FAINT, 0);
+        scene_line("esc to stop", 243, 2, FAINT, 0);
+        screen_show(-1, -1);
+        changed = 0;
+        return;
+    }
     for (int i = 0; i < count; i++) {
         if (i == at)
             screen_fill(LEFT, TOP + i * ROW, WIDE, ROW - 2, PICKED);
         scene_line(items[i], TOP - MONITOR_Y + i * ROW + 5, 2, i == at ? UNDER : TEXT, 0);
     }
-    scene_line(*answer ? answer : status, 220, 2, *answer ? PICKED : FAINT, 0);
+    const char *note = *answer ? answer : setup && *backup_status() ? backup_status() : status;
+    note_line(note, 220, note != status ? PICKED : FAINT);
     scene_line("up and down, then press", 243, 2, FAINT, 0);
     screen_show(px, py);
     changed = 0;

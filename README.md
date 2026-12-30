@@ -2,17 +2,20 @@
 
 A new installer and boot choice for THE A1200, with no Linux underneath. See [docs/design.md](docs/design.md).
 
-**Phase 1 of 6:** a menu on the TV, started over FEL. None of its entries does anything yet, and nothing is written to the
-machine.
+**Phase 2 of 6:** a menu on the TV, started over FEL, with one job done: **Setup, Back up this machine** saves the whole
+NAND to the USB stick, checks the file against what it read, and leaves the same files as trapdoor-linux's installer
+does. The NAND is only read. The other entries do nothing yet.
 
 | Folder | |
 |---|---|
 | `app/` | the program U-Boot starts: screen, menu, caches |
 | `common/` | USB and lettering, from [BareMetal1200](https://github.com/TrapdoorWorks/BareMetal1200) at `9776828` |
+| `common/nand/` | page decoding and error correction, from trapdoor-linux's `kernel/nand/ftl` |
+| `common/stick/` | FAT32 and exFAT reading and writing, from BareMetal1200 |
 | `boot/` | boot loader, from [trapdoor-linux](https://github.com/TrapdoorWorks/trapdoor-linux) at `8204f74` |
 | `pc/` | what starts it from a PC |
 | `test/` | runs the menu in QEMU |
-| `tools/` | the serial watcher, and source lines for a crash report |
+| `tools/` | the serial watcher, source lines for a crash report, and `nandsum.py` to check `nand sum` against a backup |
 
 ## Building (Linux or WSL)
 

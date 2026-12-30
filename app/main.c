@@ -4,6 +4,7 @@
  * set up, turns the caches on, starts USB and runs the menu.
  */
 #include <stddef.h>
+#include "backup.h"
 #include "console.h"
 #include "menu.h"
 #include "mmu.h"
@@ -25,8 +26,28 @@
 #define DE_GATE     0x0300160cUL
 #define DE_FB_ADDR  0x01101810UL    /* the address the display engine is showing */
 #define SCREEN_SIZE (SCREEN_W * SCREEN_H * 4)
+/* the HDMI transmitter the boot loader started: its registers are bytes (u-boot's include/dw_hdmi.h) */
+#define HDMI_PHY_CONF0  0x06003000UL
+#define HDMI_PHY_STAT0  0x06003004UL
+#define PHY_PDDQ        0x10        /* powered down */
+#define PHY_TXPWRON     0x08        /* sending */
+#define PHY_LOCKED      0x01
 
-/* gcc may call these for structure copies and clearing */
+/* gcc may call these for structure copies and clearing, and common/nand uses them */
+int strcmp(const char *a, const char *b)
+{
+    while (*a && *a == *b)
+        a++, b++;
+    return (uint8_t)*a - (uint8_t)*b;
+}
+int memcmp(const void *a, const void *b, size_t n)
+{
+    const uint8_t *x = a, *y = b;
+    for (; n--; x++, y++)
+        if (*x != *y)
+            return *x - *y;
+    return 0;
+}
 void *memcpy(void *d, const void *s, size_t n)
 {
     volatile uint8_t *a = d;
@@ -74,11 +95,47 @@ static void button_poll(void)
         menu_power();
 }
 
+static void wait_locked(int locked)
+{
+    uint64_t start, now, hz;
+    __asm__ volatile("mrs %0, CNTPCT_EL0; mrs %1, CNTFRQ_EL0" : "=r"(start), "=r"(hz));
+    do {
+        if ((*(volatile uint8_t *)HDMI_PHY_STAT0 & PHY_LOCKED) == locked)
+            return;
+        __asm__ volatile("mrs %0, CNTPCT_EL0" : "=r"(now));
+    } while (now - start < hz / 20);
+    kprintf("HDMI: the transmitter did not %s\n", locked ? "start" : "stop");
+}
+
+/* in standby nothing is sent, so that the monitor goes to sleep too */
+static void hdmi_signal(void)
+{
+    static int sending = 1;
+    volatile uint8_t *conf = (volatile uint8_t *)HDMI_PHY_CONF0;
+
+    if (!have_screen || sending == menu_on())
+        return;
+    sending = menu_on();
+    if (sending) {
+        *conf &= (uint8_t)~PHY_PDDQ;
+        *conf |= PHY_TXPWRON;
+        wait_locked(PHY_LOCKED);
+    } else {
+        *conf &= (uint8_t)~PHY_TXPWRON;
+        wait_locked(0);
+        *conf |= PHY_PDDQ;
+    }
+    kprintf("HDMI %s\n", sending ? "on" : "off");
+}
+
 /* the lights follow the menu, which the console's "power" command and a crash switch too: power when on, floppy
  * when off */
 static void power_light(void)
 {
-    uint32_t v = rd32le(PL_DATA), want = (v & ~(PL_POWER | PL_FLOPPY)) | (menu_on() ? PL_POWER : PL_FLOPPY);
+    uint32_t v = rd32le(PL_DATA), want = (v & ~(PL_POWER | PL_FLOPPY | PL_HDD)) | (menu_on() ? PL_POWER : PL_FLOPPY);
+    static uint32_t beat;
+    if (backup_running() && (++beat & 1))       /* one flicker a step: still alive */
+        want |= PL_HDD;
     if (v != want)
         wr32le(PL_DATA, want);
 }
@@ -96,8 +153,12 @@ static void serve(void)
 #endif
     while ((c = menu_typed()) >= 0)
         monitor_char(c);
-    if (have_screen && menu_changed())
+    backup_step();
+    if (backup_changed() | (have_screen && menu_changed()))
         menu_draw();
+#ifndef QEMU
+    hdmi_signal();                              /* after drawing: the picture is ready when it comes back */
+#endif
 }
 
 /* from fault(), for ever after a crash: the keyboard still types into the console */
@@ -142,6 +203,50 @@ static uintptr_t controller(void)
 }
 #endif
 
+#ifndef QEMU
+#define PLL_CPUX    0x03001000UL    /* 24 MHz * (bits 15:8 + 1); bit 28: locked */
+#define CPUX_AXI    0x03001500UL    /* bits 25:24: what the CPU runs from, 0 the 24 MHz crystal */
+
+/* 1.8 GHz, as stock 1.0.5 and the bare metal app run it (the boot loader leaves 888 MHz). The CPU sits on the
+ * crystal while its PLL is changed. */
+static void cpu_fast(void)
+{
+    uint32_t axi = rd32le(CPUX_AXI), pll = rd32le(PLL_CPUX);
+    uint64_t hz, start, now;
+
+    wr32le(CPUX_AXI, axi & ~(3u << 24));
+    wr32le(PLL_CPUX, (pll & ~(0xffu << 8)) | (74u << 8));
+    __asm__ volatile("mrs %0, CNTFRQ_EL0; mrs %1, CNTPCT_EL0" : "=r"(hz), "=r"(start));
+    do
+        __asm__ volatile("mrs %0, CNTPCT_EL0" : "=r"(now));
+    while (now - start < hz / 1000 || (!(rd32le(PLL_CPUX) & (1u << 28)) && now - start < hz / 10));
+    if (!(rd32le(PLL_CPUX) & (1u << 28)))
+        wr32le(PLL_CPUX, pll);          /* no lock: as it was */
+    __asm__ volatile("mrs %0, CNTPCT_EL0" : "=r"(start));
+    do
+        __asm__ volatile("mrs %0, CNTPCT_EL0" : "=r"(now));
+    while (now - start < hz / 1000);
+    wr32le(CPUX_AXI, axi);
+}
+#endif
+
+/* the CPU's clock as it runs: its cycle counter against the 24 MHz one, over 10 ms */
+static uint32_t cpu_mhz(void)
+{
+    uint64_t hz, start, now, c0, c1;
+
+    __asm__ volatile("mrs %0, CNTFRQ_EL0" : "=r"(hz));
+    if (exception_level() == 2)
+        __asm__ volatile("msr pmccfiltr_el0, %0" :: "r"(1UL << 27));       /* count at EL2 too */
+    __asm__ volatile("msr pmcntenset_el0, %0; msr pmcr_el0, %1; isb" :: "r"(1UL << 31), "r"(1UL | 1UL << 6));
+    __asm__ volatile("mrs %0, CNTPCT_EL0; mrs %1, PMCCNTR_EL0" : "=r"(start), "=r"(c0));
+    do
+        __asm__ volatile("mrs %0, CNTPCT_EL0" : "=r"(now));
+    while (now - start < hz / 100);
+    __asm__ volatile("mrs %0, PMCCNTR_EL0" : "=r"(c1));
+    return (uint32_t)((c1 - c0) / 10000);
+}
+
 int main(void)
 {
     crash_init();
@@ -155,6 +260,10 @@ int main(void)
     uintptr_t screen = find_screen();
     mmu_on(DMA, screen, screen ? SCREEN_SIZE : 0);
     kprintf("trapdoor at EL%d, picture at %x\n", exception_level(), (uint32_t)screen);
+#ifndef QEMU
+    cpu_fast();
+#endif
+    kprintf("CPU at %d MHz\n", (int)cpu_mhz());
 
     if (screen) {
         screen_init(screen, BACK_BUFFER);
@@ -173,7 +282,8 @@ int main(void)
     line[sizeof line - 2] = (char)('0' + (found > 9 ? 9 : found));
     menu_status(line);
 
-    kprintf("type help for the commands\n> ");
+    kprintf("type help for the commands\n");
+    kprintf("standby: waiting for power button\n> ");
     for (;;) {
         usb_h6_poll();
         usb_h6_service_ports();
