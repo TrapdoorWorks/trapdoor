@@ -45,26 +45,37 @@ void scene_draw(void)
     screen_image(SCENE);
 }
 
+static const uint32_t stops[] = { 0xdd2f25, 0xe6471a, 0xe66214, 0xe7810e, 0xe49a0a, 0xe3b709, 0xe3c908,
+                                  0xbfc910, 0xa4c31e, 0x5ea94b, 0x298488, 0x155fa4, 0x0a4cc3 };
+
+const uint8_t *scene_glyph(char c)
+{
+    if (c >= 'a' && c <= 'z')
+        c -= 32;
+    return FONT[(c < 32 || c > 'Z' ? '?' : c) - 32];
+}
+
+uint32_t scene_band(int row)
+{
+    return stops[row * 2];
+}
+
 void scene_line_at(const char *s, int across, int y, int size, uint32_t colour, int bands)
 {
-    static const uint32_t stops[] = { 0xdd2f25, 0xe6471a, 0xe66214, 0xe7810e, 0xe49a0a, 0xe3b709, 0xe3c908,
-                                      0xbfc910, 0xa4c31e, 0x5ea94b, 0x298488, 0x155fa4, 0x0a4cc3 };
     int n = 0;
     while (s[n] && n < MONITOR_W / (6 * size))
         n++;
     int x = MONITOR_X + across + (MONITOR_W - (n * 6 - 1) * size) / 2;
 
     for (int k = 0; k < n; k++, x += 6 * size) {
-        int c = s[k] >= 'a' && s[k] <= 'z' ? s[k] - 32 : s[k];
-        if (c == '_') {                     /* past the font's end, and file names have it */
+        if (s[k] == '_') {                     /* past the font's end, and file names have it */
             screen_fill(x, MONITOR_Y + y + 6 * size, 5 * size, size, bands ? stops[12] : colour);
             continue;
         }
-        if (c < 32 || c > 'Z')
-            c = '?';
+        const uint8_t *rows = scene_glyph(s[k]);
         for (int r = 0; r < 7; r++)
             for (int b = 0; b < 5; b++)
-                if (FONT[c - 32][r] >> (4 - b) & 1)
+                if (rows[r] >> (4 - b) & 1)
                     screen_fill(x + b * size, MONITOR_Y + y + r * size, size, size, bands ? stops[r * 2] : colour);
     }
 }

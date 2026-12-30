@@ -17,6 +17,7 @@
 #include "scene.h"
 #include "screen.h"
 #include "support.h"
+#include "tray.h"
 
 #define BACK    0x00121418
 #define INK     0x00e8eaed
@@ -29,7 +30,6 @@
 
 #define TOP     (MONITOR_Y + 55)    /* the first row */
 #define ROW     26
-#define GAP     ROW                 /* between the systems and "Tools" */
 #define JOBS    50                  /* on Tools, from the monitor's top: the first job, */
 #define JOB_ROW 24                  /* each one's height there, */
 /* five jobs end at 170, above the note */
@@ -42,12 +42,22 @@
  * yet */
 /* the first page: THE A1200 when it is there, the stick's apps, and "Tools" */
 #define FOOT        2               /* "Settings" and "Tools", side by side under the systems */
-#define SHOWN_MOST  4               /* systems on the screen at once; more scroll */
 static char app_label[APPS_MOST][6 + APP_NAME + 1];
 static int apps;
 static const char *boot_list[APPS_MOST + 1 + FOOT] = { "Settings", "Tools" };
 static int boot_count = FOOT;
-static int scroll;                  /* the first system shown */
+/* the first page is the box of disks: each item's height, the one on its way into the drive and the one in it */
+#define ITEMS_MOST  (APPS_MOST + 1 + FOOT)
+static int lift[ITEMS_MOST];
+static uint64_t flying;             /* counter value when a disk was taken, 0 when none is on its way */
+static char taken[6 + APP_NAME + 1];        /* its name: the list may change meanwhile */
+static int inserted;                /* it is in the drive */
+/* The stick takes a few seconds to be read, more after an app has exited: until then the screen says so, rather than
+ * show an empty box. With no stick the wait just runs out */
+#define LOOK_SECONDS 8
+static int looked;                  /* the stick has been read, or waited for long enough */
+static uint64_t looking;            /* counter value when the wait began */
+static int dots;
 static const char *const setup_items[] = {
     "Backup",
     "Restore",
@@ -111,6 +121,9 @@ void menu_power(void)
     if ((backup_running() || files_running()) && on)         /* no standby in the middle of a backup: it would look switched off */
         return;
     on = !on;
+    flying = 0;
+    inserted = 0;
+    looking = 0;
     naming = 0;
     stopped_counting = 0;
     counting = 0;
@@ -207,22 +220,13 @@ static int first_page(void)
     return !setup && !restoring;
 }
 
-static int shown(void)              /* systems on the first page's screen */
-{
-    return count - FOOT < SHOWN_MOST ? count - FOOT : SHOWN_MOST;
-}
-
-/* Where the list's first row is. The first page's short list sits in the middle of the room between the heading and the
- * line under the list; the longer ones start under the heading. */
+/* where the list's first row is, under the heading */
 static int top(void)
 {
-    int spare = 165 - (shown() + 1) * ROW - GAP;    /* that room's height */
-
-    return TOP + (first_page() && spare > 0 ? spare / 2 : 0);
+    return TOP;
 }
 
-/* where row i is, or -1000 when it is scrolled out of sight. On the first page "Tools" stands apart from the systems
- * above it; on Tools, "Back" is the very last line and the jobs are in the middle of the room above it */
+/* where row i is, or -1000 when it is not a row or is scrolled out of sight. On Tools, "Back" is the very last line and the jobs are in the middle of the room above it */
 static int row_y(int i)
 {
     if (setup && !restoring)
@@ -233,14 +237,10 @@ static int row_y(int i)
             return top() + rows * ROW;
         return i >= list_scroll && i < list_scroll + rows ? top() + (i - list_scroll) * ROW : -1000;
     }
-    if (!first_page())
-        return top() + i * ROW;
-    if (i >= count - FOOT)
-        return top() + shown() * ROW + GAP;
-    return i >= scroll && i < scroll + shown() ? top() + (i - scroll) * ROW : -1000;
+    return first_page() ? -1000 : top() + i * ROW;          /* the first page is the box of disks */
 }
 
-/* keep the highlighted system on the screen */
+/* keep the highlighted backup on the screen */
 static void follow(void)
 {
     if (restoring == 1) {
@@ -252,18 +252,7 @@ static void follow(void)
             list_scroll = count - 1 - LIST_SHOWN;
         if (list_scroll < 0)
             list_scroll = 0;
-        return;
     }
-    if (!first_page())
-        return;
-    if (at < count - FOOT) {
-        if (at < scroll)
-            scroll = at;
-        if (at >= scroll + shown())
-            scroll = at - shown() + 1;
-    }
-    if (scroll > count - FOOT - shown())
-        scroll = count - FOOT - shown();
 }
 
 static void move(int by)
@@ -272,6 +261,7 @@ static void move(int by)
     moved = 1;
     follow();
     answer = "";
+    inserted = 0;
     changed = 1;
 }
 
@@ -354,6 +344,18 @@ static void config_page(void)
     changed = 1;
 }
 
+/* take the disk of the system at row i out of the box; it starts when it is in the drive */
+static void take(int i)
+{
+    uint64_t hz;
+
+    memcpy(taken, boot_list[i], strlen(boot_list[i]) + 1);
+    flying = counter(&hz);
+    inserted = 0;
+    answer = "";
+    changed = 1;
+}
+
 /* start the system at row i of the first page */
 static void start_system(int i)
 {
@@ -414,7 +416,7 @@ static void choose(void)
         return;
     }
     if (!setup && at < count - FOOT) {
-        start_system(at);
+        take(at);
         return;
     }
     if (!setup && at == count - 1) {
@@ -504,6 +506,9 @@ void menu_apps(const struct app *list, int n)
     for (int i = 0; i < apps; i++) {
         memcpy(app_label[i], list[i].name, sizeof list[i].name);
     }
+    looked = 1;
+    for (int i = have_stock; i < have_stock + apps; i++)
+        lift[i] = TRAY_LIFT + 220 * 256;            /* the disks drop into the box */
     int keep = moved;
     moved = 0;
     boot_fill();
@@ -606,7 +611,7 @@ static void count_down(void)
     if (left <= 0) {
         stopped_counting = 1;
         counting = 0;
-        start_system(target);
+        take(target);
         return;
     }
     if (left != count_shown) {
@@ -634,9 +639,54 @@ void menu_answer(const char *text)
     changed = 1;
 }
 
+/* the disks ease to their places, and one that was taken goes into the drive */
+static void tray_step(void)
+{
+    static uint64_t last_step;
+    uint64_t hz, now = counter(&hz);
+
+    if (!on || crash) {
+        flying = 0;
+        return;
+    }
+    if (flying) {
+        changed = 1;
+        if ((now - flying) * 1000 / hz < TRAY_FLIGHT_MS)
+            return;
+        flying = 0;
+        for (int i = 0; first_page() && i < count - FOOT; i++)
+            if (!strcmp(boot_list[i], taken)) {
+                inserted = 1;
+                at = i;
+                start_system(i);
+            }
+        return;
+    }
+    if (!looked) {
+        if (!looking)
+            looking = now;
+        int d = (int)((now - looking) * 3 / hz % 4);
+        looked = now - looking > LOOK_SECONDS * hz;
+        changed |= looked || d != dots;
+        dots = d;
+    }
+    if (now - last_step < hz / 40)
+        return;
+    last_step = now;
+    int chosen = first_page() ? at : configuring ? boot_count - 2 : boot_count - 1;
+    for (int i = 0; i < boot_count; i++) {
+        int want = i >= chosen ? TRAY_LIFT : 0, by = (want - lift[i]) * 2 / 5;
+        if (!by)
+            by = want - lift[i];
+        lift[i] += by;
+        changed |= by != 0;
+    }
+}
+
 void menu_tick(void)
 {
     count_down();
+    tray_step();
     if (restoring == 1 && restore_planned() > 0) {      /* the preview found something: ask */
         restoring = 2;
         items = confirm_items;
@@ -751,6 +801,13 @@ void menu_key(const uint8_t report[8])
             install_leave();
         else if (k == 0x29 && restoring)
             restore_page(0);
+        else if (flying) {                              /* only Esc, which puts the disk back */
+            if (k == 0x29)
+                flying = 0, changed = 1;
+        } else if (first_page() && (k == 0x52 || k == 0x4f))    /* up, right */
+            move(1);
+        else if (first_page() && (k == 0x51 || k == 0x50))      /* down, left */
+            move(-1);
         else if (k == 0x29 && configuring)
             page(0);
         else if (k == 0x29 && setup)
@@ -759,8 +816,6 @@ void menu_key(const uint8_t report[8])
             move(-1);
         else if (k == 0x51)                             /* down */
             move(1);
-        else if ((k == 0x50 || k == 0x4f) && first_page() && at >= count - FOOT)    /* left, right */
-            move(count - (k == 0x50 ? 2 : 1) - at);
         else if (k == 0x28 || k == 0x58 || k == 0x2c)   /* Return, Enter, space */
             choose();
     }
@@ -768,13 +823,22 @@ void menu_key(const uint8_t report[8])
         last[i] = report[i];
 }
 
+/* which of the three keys drawn under the list is at a point, or -1 */
+static int key_at(int x, int y)
+{
+    int from = x - (MONITOR_X + MONITOR_W / 2 - 61);
+
+    if (y < MONITOR_Y + 234 || y >= MONITOR_Y + 258 || from < 0 || from >= 122 || from % 44 >= 34)
+        return -1;
+    return from / 44;
+}
+
 static int row_at(int x, int y)
 {
     if (x < LEFT || x >= LEFT + WIDE)
         return -1;
     for (int i = 0; i < count; i++)
-        if (row_y(i) >= 0 && y >= row_y(i) && y < row_y(i) + ROW &&
-            (!first_page() || i < count - FOOT || (i == count - 1) == (x >= LEFT + WIDE / 2)))
+        if (row_y(i) >= 0 && y >= row_y(i) && y < row_y(i) + ROW)
             return i;
     return -1;
 }
@@ -802,11 +866,27 @@ void menu_mouse(int buttons, int dx, int dy)
     py += dy;
     px = px < 0 ? 0 : px >= SCREEN_W ? SCREEN_W - 1 : px;
     py = py < 0 ? 0 : py >= SCREEN_H ? SCREEN_H - 1 : py;
-    int over = row_at(px, py);
-    if ((dx || dy) && over >= 0 && over != at)
-        move(over - at);
-    if ((buttons & 1) && !held && over >= 0)
-        choose();
+    int click = (buttons & 1) && !held;
+    if (first_page()) {                                 /* the disks move when flipped: only a click does that */
+        int cap = key_at(px, py), disk = tray_hit(count, at, lift, px, py);
+        if (click && !flying && cap >= 0) {
+            if (cap == 2)
+                choose();
+            else
+                move(cap == 0 ? 1 : -1);
+        } else if (click && !flying && disk >= 0) {
+            if (disk == at)
+                choose();
+            else
+                move(disk - at);
+        }
+    } else {
+        int over = row_at(px, py);
+        if ((dx || dy) && over >= 0 && over != at)
+            move(over - at);
+        if (click && over >= 0)
+            choose();
+    }
     held = buttons & 1;
     changed = 1;
 }
@@ -828,10 +908,12 @@ void menu_pad(int pad, uint16_t state)
             name_done(0);
         return;
     }
+    if (flying)
+        return;
     if (pressed & PAD_UP)
-        move(-1);
+        move(first_page() ? 1 : -1);
     if (pressed & PAD_DOWN)
-        move(1);
+        move(first_page() ? -1 : 1);
     if (pressed & (PAD_FIRE | PAD_PLAY))
         choose();
 }
@@ -916,6 +998,56 @@ static void key_hints(void)
     }
 }
 
+/* what the box holds now: the systems, then the two dividers */
+static int tray_fill(struct tray_item *item)
+{
+    static const struct tray_item stock = { 0, "", 0, 1, 0x003a3a40, 0x00232327, 0x00185a9d, 0x00ffffff };
+    static const struct tray_item app[] = {
+        { 0, "FROM THE STICK", 0, 0, 0x003f5c9c, 0x002c4272, 0x00e49a0a, 0x0026221c },
+        { 0, "FROM THE STICK", 0, 0, 0x00b34a34, 0x00873627, 0x00298488, 0x00ffffff },
+        { 0, "FROM THE STICK", 0, 0, 0x003a7a5e, 0x00285843, 0x00e3c908, 0x0026221c },
+        { 0, "FROM THE STICK", 0, 0, 0x0074549a, 0x00543c72, 0x000a4cc3, 0x00ffffff },
+    };
+
+    for (int i = 0; i < boot_count; i++) {
+        if (i >= boot_count - FOOT) {
+            item[i] = (struct tray_item){ .divider = 1 };
+        } else if (have_stock && i == 0) {
+            item[i] = stock;
+        } else {
+            item[i] = app[(i - have_stock) % COUNT(app)];
+        }
+        item[i].name = boot_list[i];
+    }
+    return boot_count;
+}
+
+/* the first page on the monitor: what the disk at the front is */
+static void draw_chosen(void)
+{
+    int system = at < count - FOOT;
+    const char *first = system ? (have_stock && at == 0 ? "as it came" : "an app")
+                        : at == count - 2 ? "default disk" : "back up, restore";
+    const char *second = system ? (have_stock && at == 0 ? "from the NAND" : "from the stick")
+                         : at == count - 2 ? "and countdown" : "export, install";
+    int length = (int)strlen(boot_list[at]);
+
+    if (!looked && !apps) {
+        static const char *const wait[] = { "looking   ", "looking.  ", "looking.. ", "looking..." };
+        scene_line(wait[dots], 90, 4, PICKED, 0);
+        scene_line("for your disks", 144, 2, TEXT, 0);
+        return;
+    }
+    scene_line(boot_list[at], length > 16 ? 77 : 70, length > 16 ? 2 : 4, PICKED, 0);
+    scene_line(first, 122, 2, TEXT, 0);
+    scene_line(second, 144, 2, TEXT, 0);
+    const char *note = *answer ? answer : status;
+    if (!*note)
+        note_line(system ? "press enter to boot" : "press enter to open", 196, FAINT);
+    else
+        note_line(note, 196, note != status ? PICKED : FAINT);
+}
+
 void menu_draw(void)
 {
     if (restoring == 1)
@@ -932,6 +1064,16 @@ void menu_draw(void)
         return;
     }
     scene_draw();
+    struct tray_item item[ITEMS_MOST];
+    int items_in = tray_fill(item);
+    int chosen = first_page() ? at : configuring ? boot_count - 2 : boot_count - 1;
+    uint64_t hz, now = counter(&hz);
+    int ms = flying ? (int)((now - flying) * 1000 / hz) : 0;
+    int gone = flying || (inserted && first_page()) ? chosen : -1;
+    tray_drive((flying && ms > 1050) || inserted);
+    tray_draw(item, items_in, chosen, lift, gone);
+    if (flying)
+        tray_flight(&item[chosen], ms);
     scene_line("TRAPDOOR", 14, 4, 0, 1);
     if (restoring)
         scene_line(!asking_install ? "restore a backup" : install_removing() ? "remove trapdoor" :
@@ -993,22 +1135,19 @@ void menu_draw(void)
         changed = 0;
         return;
     }
+    if (first_page()) {
+        draw_chosen();
+        key_hints();
+        screen_show(px, py);
+        changed = 0;
+        return;
+    }
     for (int i = 0; i < count; i++) {
         if (row_y(i) < 0)
             continue;
-        /* the two at the foot of the first page have half the width each */
-        int side = first_page() && i >= count - FOOT ? (i == count - 1 ? 1 : -1) : 0;
         if (i == at)
-            screen_fill(side > 0 ? LEFT + WIDE / 2 : LEFT, row_y(i), side ? WIDE / 2 : WIDE, ROW - 2, PICKED);
-        scene_line_at(items[i], side * WIDE / 4, row_y(i) - MONITOR_Y + 5, 2, i == at ? UNDER : TEXT, 0);
-    }
-    if (first_page() && count - FOOT > shown()) {          /* there is more above, or below */
-        for (int row = 0; row < 8; row++) {
-            if (scroll > 0)
-                screen_fill(LEFT + 11 - row, top() + 8 + row, 2 + 2 * row, 1, FAINT);
-            if (scroll < count - FOOT - shown())
-                screen_fill(LEFT + 11 - row, top() + shown() * ROW - 10 - row, 2 + 2 * row, 1, FAINT);
-        }
+            screen_fill(LEFT, row_y(i), WIDE, ROW - 2, PICKED);
+        scene_line(items[i], row_y(i) - MONITOR_Y + 5, 2, i == at ? UNDER : TEXT, 0);
     }
     if (restoring == 1 && count - 1 > LIST_SHOWN) {       /* there are more above, or below */
         for (int row = 0; row < 8; row++) {
@@ -1020,7 +1159,7 @@ void menu_draw(void)
     }
     const char *note = *answer ? answer : setup && *files_status() ? files_status() :
                        setup && *backup_status() ? backup_status() : status;
-    note_line(note, first_page() ? 214 : setup && !restoring ? JOBS_NOTE : 220, note != status ? PICKED : FAINT);
+    note_line(note, setup && !restoring ? JOBS_NOTE : 220, note != status ? PICKED : FAINT);
     if (holding) {                                              /* how long still to hold */
         uint64_t hz, held_for = counter(&hz) - holding;
         int width = (int)((uint64_t)WIDE * held_for / (HOLD_SECONDS * hz));

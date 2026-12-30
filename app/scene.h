@@ -16,6 +16,9 @@ void scene_draw(void);
 void scene_line(const char *s, int y, int size, uint32_t colour, int bands);
 /* the same, centred this far to the right of the monitor's middle */
 void scene_line_at(const char *s, int across, int y, int size, uint32_t colour, int bands);
+/* the same lettering for elsewhere: a character's seven rows of five dots, and the splash's colour for a row */
+const uint8_t *scene_glyph(char c);
+uint32_t scene_band(int row);
 /* The splash with the name of what is starting, then the zoom through the first O of DOOR into black: some five
  * seconds, returning when the screen is black. */
 void scene_dive(const char *name);

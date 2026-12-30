@@ -7,8 +7,9 @@ stays on the machine and still starts.
 
 ## What it does
 
-The first screen lists what can be started: **The A1200** (stock) and the apps on the USB stick
-([docs/apps.md](docs/apps.md)), with **Settings** ([docs/prefs.md](docs/prefs.md)) and **Tools** below.
+The first screen is a desk with a box of floppy disks, one for each thing that can be started: **The A1200** (stock)
+and the apps on the USB stick ([docs/apps.md](docs/apps.md)). **Settings** ([docs/prefs.md](docs/prefs.md)) and
+**Tools** are the dividers at the back.
 
 | Under Tools | |
 |---|---|
@@ -56,3 +57,9 @@ A start folder for Windows is `pc/start.cmd` and `pc/uEnv.txt` with `trapdoor.bi
 `tools/serial.ps1` shows the serial port and sends what you type. `help` there lists the commands: read
 and write memory, check the stick, or crash on purpose. A crash prints every register and the way there;
 `tools/where.sh 4500241c ...` turns those addresses into source lines.
+
+## Credits
+
+The shape of the computer on the first screen follows
+[Amiga 1200 Computer](https://www.thingiverse.com/thing:4494782) by DropPunk on Thingiverse, from a model by
+Sebastien Godbille, licensed Creative Commons Attribution.
