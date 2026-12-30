@@ -31,7 +31,7 @@
 /* two pages: what to start, and behind "Setup" the jobs on the machine. None of either is built yet, the console
  * apart */
 static const char *const boot_items[] = {
-    "NAND: The A1200",
+    "The A1200",
     "Trapdoor",
     "Setup",
 };
@@ -220,7 +220,7 @@ static void choose(void)
         changed = 1;
         return;
     }
-    if (!setup && at == 0 && !no_stock) {       /* NAND: The A1200 */
+    if (!setup && at == 0 && !no_stock) {       /* The A1200 */
         stock_request();
         answer = "starting the stock system...";
         changed = 1;

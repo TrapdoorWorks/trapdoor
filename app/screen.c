@@ -22,6 +22,11 @@ void screen_init(uintptr_t framebuffer, uintptr_t back_buffer)
     all = 1;
 }
 
+uint32_t *screen_back(void)
+{
+    return tv ? back : 0;
+}
+
 void screen_fill(int x, int y, int w, int h, uint32_t colour)
 {
     for (int j = y < 0 ? 0 : y; j < y + h && j < SCREEN_H; j++)

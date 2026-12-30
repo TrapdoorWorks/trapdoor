@@ -14,4 +14,7 @@ void scene_draw(void);
 /* a line of up to 34 capitals in the installer's lettering, centred on the monitor; y from the top of its screen.
  * "bands" colours it like the splash */
 void scene_line(const char *s, int y, int size, uint32_t colour, int bands);
+/* The splash with the name of what is starting, then the zoom through the first O of DOOR into black: some five
+ * seconds, returning when the screen is black. */
+void scene_dive(const char *name);
 #endif

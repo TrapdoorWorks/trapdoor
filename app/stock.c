@@ -8,6 +8,7 @@
 #include "console.h"
 #include "menu.h"
 #include "nand.h"
+#include "scene.h"
 #include "stock.h"
 #include "stock_items.h"
 #include "thea_nand.h"
@@ -20,7 +21,7 @@
 #define SMC_HERE    0x54484541u
 #define CCU         0x03001000UL
 #define RTC         0x07000100UL    /* its general registers, which last over a restart */
-#define HDMI_CONF0  0x06003000UL
+#define MIXER       0x01100000UL    /* boot/u-boot/new/drivers/video/thea_h6_video.c */
 
 extern const uint8_t stock_stub[], stock_stub_end[];
 void machine_as_found(void);        /* main.c */
@@ -77,19 +78,19 @@ static void put_at(uintptr_t to, const void *from, size_t n)
     __asm__ volatile("dsb sy");
 }
 
-/* the display engine, its timing unit and HDMI, and the NAND controller, back to how a cold start has them */
+/* USB and the NAND controller back to how a cold start has them. The display goes on sending, so that the monitor does
+ * not go to sleep before stock has set it up again: it shows its black background, and its picture layer is switched
+ * off so that nothing is read from memory, which is about to be stock's. */
 static void quiet(void)
 {
-    static const uint16_t bus[] = { 0x60c, 0xb1c, 0xc4c, 0xb9c, 0xb5c, 0x82c };
-    static const uint16_t clock[] = { 0x600, 0xb80, 0xb00, 0xb04, 0xc40, 0x810, 0x814 };
+    static const uint16_t nand[] = { 0x82c, 0x810, 0x814 };     /* its bus gate and reset, and its two clocks */
 
     usb_h6_power_off();
-    *(volatile uint8_t *)HDMI_CONF0 &= (uint8_t)~0x08;      /* stop sending, power the transmitter down */
-    *(volatile uint8_t *)HDMI_CONF0 |= 0x10;
-    for (unsigned i = 0; i < sizeof bus / sizeof bus[0]; i++)
-        wr32le(CCU + bus[i], 0);
-    for (unsigned i = 0; i < sizeof clock / sizeof clock[0]; i++)
-        wr32le(CCU + clock[i], 0);
+    wr32le(MIXER + 0x800, 1);                   /* blender: the background only */
+    wr32le(MIXER + 0x1800, 0);                  /* the picture layer off */
+    wr32le(MIXER + 0x08, 1);                    /* take the settings */
+    for (unsigned i = 0; i < sizeof nand / sizeof nand[0]; i++)
+        wr32le(CCU + nand[i], 0);
 }
 
 static void __attribute__((noreturn)) hand_over(const struct stock_items *s)
@@ -169,6 +170,7 @@ void stock_step(void)
         return;
     }
     kprintf("stock: handing the machine over\n");
+    scene_dive("THE A1200");
     hand_over(&s);
 #endif
 }

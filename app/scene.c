@@ -8,7 +8,8 @@
 
 #define SCENE   ((uint32_t *)0x4c000000UL)      /* the picture unpacked: ordinary memory nobody else uses */
 
-extern const uint8_t scene_data[], scene_data_end[];
+extern const uint8_t scene_data[], scene_data_end[], splash_data[], splash_data_end[];
+#define SPLASH  ((uint32_t *)0x4e800000UL)      /* the splash unpacked */
 
 static const unsigned char FONT[59][7] = {   /* " " to "Z", five bits a row */
 	{0,0,0,0,0,0,0},{4,4,4,4,4,0,4},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{24,25,2,4,8,19,3},{0,0,0,0,0,0,0},{4,4,8,0,0,0,0},
@@ -21,16 +22,15 @@ static const unsigned char FONT[59][7] = {   /* " " to "Z", five bits a row */
 	{17,17,10,4,10,17,17},{17,17,10,4,4,4,4},{31,1,2,4,8,16,31},
 };
 
-static void unpack(void)
+static void unpack(const uint8_t *p, const uint8_t *last, uint32_t *to)
 {
     static uint32_t palette[256];
-    const uint8_t *p = scene_data;
     int colours = *p++;
 
     for (int i = 0; i < colours; i++, p += 3)
         palette[i] = (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
-    uint32_t *out = SCENE, *end = SCENE + SCREEN_W * SCREEN_H;
-    for (; p + 1 < scene_data_end; p += 2)
+    uint32_t *out = to, *end = to + SCREEN_W * SCREEN_H;
+    for (; p + 1 < last; p += 2)
         for (int n = p[0]; n && out < end; n--)
             *out++ = palette[p[1]];
 }
@@ -39,7 +39,7 @@ void scene_draw(void)
 {
     static int ready;
     if (!ready) {
-        unpack();
+        unpack(scene_data, scene_data_end, SCENE);
         ready = 1;
     }
     screen_image(SCENE);
@@ -63,4 +63,16 @@ void scene_line(const char *s, int y, int size, uint32_t colour, int bands)
                 if (FONT[c - 32][r] >> (4 - b) & 1)
                     screen_fill(x + b * size, MONITOR_Y + y + r * size, size, size, bands ? stops[r * 2] : colour);
     }
+}
+
+/* the splash, with a name in the place under its letters, drawn and kept to zoom into */
+const uint32_t *scene_splash_picture(const char *name)
+{
+    unpack(splash_data, splash_data_end, SPLASH);
+    screen_image(SPLASH);
+    scene_line(name, 212, 3, 0x00a9a5b4, 0);
+    const uint32_t *back = screen_back();
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++)
+        SPLASH[i] = back[i];
+    return SPLASH;
 }

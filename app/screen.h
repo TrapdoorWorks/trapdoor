@@ -8,6 +8,7 @@
 
 /* colours are 0x00RRGGBB */
 void screen_init(uintptr_t framebuffer, uintptr_t back_buffer);
+uint32_t *screen_back(void);    /* the buffer drawn into, or 0 where there is no screen */
 void screen_fill(int x, int y, int w, int h, uint32_t colour);
 /* a picture the size of the screen */
 void screen_image(const uint32_t *pixels);
