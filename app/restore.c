@@ -274,15 +274,15 @@ static int blank(const uint8_t *p)
 }
 
 /* erase, program the pages that hold anything, read back */
-static int write_block(uint32_t b)
+int restore_write_block(uint32_t b, const uint8_t *meant)
 {
     for (int t = 0; t < TRIES; t++) {
         int ok = !nand_erase(b);
         for (int p = 0; p < NAND_PPB && ok; p++)
-            if (!blank(want + p * NAND_PAGE))
-                ok = !nand_program(b * NAND_PPB + p, want + p * NAND_PAGE);
+            if (!blank(meant + p * NAND_PAGE))
+                ok = !nand_program(b * NAND_PPB + p, meant + p * NAND_PAGE);
         for (int p = 0; p < NAND_PPB && ok; p++)
-            ok = page_is(b, p, want + p * NAND_PAGE);
+            ok = page_is(b, p, meant + p * NAND_PAGE);
         if (ok)
             return 0;
     }
@@ -352,7 +352,7 @@ static void apply_step(void)
                 need[b] = 1;
                 seen[b] = sum_of(want);
                 kprintf("restore: block %d would be written\n", (int)b);
-            } else if (backup_chip_marked(b) || write_block(b)) {
+            } else if (backup_chip_marked(b) || restore_write_block(b, want)) {
                 /* marked: asked again just before, as erasing a marked block loses its mark for good */
                 failed++;
                 kprintf("restore: block %d does not take the data\n", (int)b);

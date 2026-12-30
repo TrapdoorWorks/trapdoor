@@ -19,7 +19,8 @@ The power button wait is skipped when RTC register `0x07000108` has low nibble `
 
 - A changed stock boot package boots from the NAND, from power-on (2026-12-26: standby light, then a double tap).
 - Patched stock U-Boot can tell one tap from two, and can run different commands for each.
-- Stock U-Boot cannot read the USB stick: it drives only the EHCI port that no socket is wired to.
+- Stock U-Boot drives only one USB port, EHCI0: the leftmost socket. The other sockets are on controllers it has no
+  driver for.
 - `boota` starting a 64-bit image through BL31 is what every stock boot does.
 - Over FEL, our boot loader and a stub can start stock completely, to its login prompt (2026-12-29).
 
@@ -43,7 +44,8 @@ Read from stock boot0's code and confirmed on the machine, 2026-12-29. U-Boot go
 | boot0's clock writes: `0x07010244` \|= `0xa7000000`, then `0x60000`; `0x030017bc` = 1; `0x030f0040` = 1; bit 31 of `0x03001028`, `030`, `040`, `048`, `058`, `060`, `078` | hang in `rcS`, while drivers load |
 
 Stock U-Boot also needs its boot0 rewrite (file offset `0x9010`) patched out. Still wrong: stock's shutdown is a restart,
-and the restart stalls after a FEL start, so the machine needs its power pulled.
+and the restart stalls after a FEL start, so the machine needs its power pulled. Started from the NAND with trapdoor
+installed, the restart goes back through `boot0` to our loader (2026-12-30).
 
 trapdoor itself runs at EL2, so it cannot enter stock's monitor alone. Our BL31 has one call for that
 (`boot/tf-a/new`), and "The A1200" in the menu uses it:
@@ -62,13 +64,8 @@ on the way; stock's monitor follows.
 The first try hung at the handover. BL31's new code also cleared the EL2 and EL1 TLBs from EL3 with `SCR_EL3.NS` = 0;
 with those two instructions gone it works. Why they hung is not established (QEMU lets them through).
 
-## The other way round (recommended)
+## How trapdoor does it
 
-Leave stock's chain as it is and start trapdoor from stock's U-Boot, which `boota`s trapdoor wrapped as an Android boot
-image. What makes it choose trapdoor over stock at power-on is not decided (a double tap was turned down).
-
-trapdoor is about 90 KB. Appended to the U-Boot item of the boot package, boot0 loads it into memory itself: no NAND
-driver, no FTL write, no helper processor or boot0 work.
-
-Not yet shown: that `boota` starts our program this way, that the screen address can be read after stock's display
-setup, and that our USB driver starts in that state.
+Installed, `boot0` starts our loader from the first boot package copy, and stock is started from another copy by the
+call above ([design.md](design.md)). Another route was considered and not taken: leaving stock's chain alone and having
+stock's U-Boot `boota` trapdoor.

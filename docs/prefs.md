@@ -1,6 +1,6 @@
 # trapdoor: system preferences
 
-Written 2026-12-29. Built the same day, set from **Tools, Settings**; starting when power comes back is **not yet proven
+Written 2026-12-29. Built the same day, set from **Settings** on the first screen; starting when power comes back is **not yet proven
 on the machine**.
 
 ## The file

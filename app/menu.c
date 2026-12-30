@@ -9,6 +9,7 @@
 #include "backup.h"
 #include "files.h"
 #include "console.h"
+#include "install.h"
 #include "menu.h"
 #include "pad_h6.h"
 #include "prefs.h"
@@ -31,6 +32,7 @@
 #define GAP     ROW                 /* between the systems and "Tools" */
 #define JOBS    50                  /* on Tools, from the monitor's top: the first job, */
 #define JOB_ROW 24                  /* each one's height there, */
+/* five jobs end at 170, above the note */
 #define BACK_ROW 207                /* "Back", */
 #define JOBS_NOTE 192               /* and between them what was last said */
 #define LEFT    (MONITOR_X + 16)
@@ -51,13 +53,15 @@ static const char *const setup_items[] = {
     "Restore",
     "Export",
     "Install",
+    "Remove trapdoor",
     "Back",
 };
 #define COUNT(a)    ((int)(sizeof a / sizeof *a))
 
 static const char *restore_items[BACKUPS_MOST + 1];    /* the backups on the stick, and "Back" */
 static int restoring;               /* 1: the page with them is up; 2: asking whether to write */
-static const char *const confirm_items[] = { "Restore: hold 3 sec", "Back" };
+static const char *confirm_items[] = { "Restore: hold 3 sec", "Back" };
+static int asking_install;          /* the question being asked is Install's or Remove's, not Restore's */
 #define HOLD_SECONDS    3
 static uint64_t holding;            /* counter value when the button on "Restore" went down, 0 when it is not */
 static int key_held, button_held, fire_held;    /* Return or space; the mouse's left button; the gamepad's fire */
@@ -282,6 +286,8 @@ static void restore_fill(void)
 static void restore_page(int up)
 {
     holding = 0;
+    asking_install = 0;
+    confirm_items[0] = "Restore: hold 3 sec";
     restore_forget();                   /* a preview is asked about once; nothing while it is being written */
     if (!up)
         backup_forget();                /* leaving: what the restore said goes with it */
@@ -296,6 +302,20 @@ static void restore_page(int up)
         page(1);
         at = 1;                                 /* "Restore" is where we were */
     }
+}
+
+/* leaving the question about Install or Remove */
+static void install_leave(void)
+{
+    int at_was = install_removing() ? 4 : 3;
+
+    holding = 0;
+    asking_install = 0;
+    restoring = 0;
+    install_forget();
+    backup_forget();
+    page(1);
+    at = at_was;
 }
 
 static void config_page(void)
@@ -344,7 +364,9 @@ static void choose(void)
     }
     if (restoring == 2) {
         uint64_t hz;
-        if (at == 1)
+        if (at == 1 && asking_install)
+            install_leave();
+        else if (at == 1)
             restore_page(1);
         else
             holding = counter(&hz);             /* menu_tick() sees whether it stays down */
@@ -391,7 +413,10 @@ static void choose(void)
         changed = 1;
         return;
     }
-    answer = "not built yet: nothing was done";
+    if (setup && (at == 3 || at == 4)) {        /* Install, Remove: it checks first */
+        files_forget();
+        install_request(at == 4);
+    }
     changed = 1;
 }
 
@@ -581,6 +606,16 @@ void menu_tick(void)
         holding = 0;
         changed = 1;
     }
+    if (!restoring && setup && !configuring && install_planned() > 0) {    /* checked: ask */
+        asking_install = 1;
+        restoring = 2;
+        confirm_items[0] = install_removing() ? "Remove: hold 3 sec" : "Install: hold 3 sec";
+        items = confirm_items;
+        count = 2;
+        at = 0;
+        holding = 0;
+        changed = 1;
+    }
     if (!holding)
         return;
     uint64_t hz, held_for = counter(&hz) - holding;
@@ -590,8 +625,13 @@ void menu_tick(void)
         changed = 1;
     } else if (held_for >= HOLD_SECONDS * hz) {
         holding = 0;
-        restore_confirm();
-        restore_page(1);                                /* the list, which shows how it goes and how it ended */
+        if (asking_install) {
+            install_confirm();
+            install_leave();                            /* Tools, which shows how it goes and how it ended */
+        } else {
+            restore_confirm();
+            restore_page(1);                            /* the list, which shows how it goes and how it ended */
+        }
     } else if ((int)(held_for * 8 / hz) != hold_shown) {
         hold_shown = (int)(held_for * 8 / hz);
         changed = 1;
@@ -619,11 +659,15 @@ void menu_key(const uint8_t report[8])
             continue;
         }
         if (backup_running()) {                         /* only Esc, which stops it */
-            if (k == 0x29)
+            if (k == 0x29 && install_running())
+                install_stop();
+            else if (k == 0x29)
                 backup_stop();
             continue;
         }
-        if (k == 0x29 && restoring)                     /* Esc */
+        if (k == 0x29 && asking_install)                /* Esc */
+            install_leave();
+        else if (k == 0x29 && restoring)
             restore_page(0);
         else if (k == 0x29 && configuring)
             page(0);
@@ -791,7 +835,22 @@ void menu_draw(void)
     scene_draw();
     scene_line("TRAPDOOR", 14, 4, 0, 1);
     if (restoring)
-        scene_line("restore a backup", 46, 1, FAINT, 0);
+        scene_line(!asking_install ? "restore a backup" : install_removing() ? "remove trapdoor" :
+                   "install trapdoor", 46, 1, FAINT, 0);
+    if (install_running()) {
+        int r = install_running();
+        scene_line(r == 2 ? "WRITING THE NAND" : install_removing() ? "PREPARING TO REMOVE" : "PREPARING TO INSTALL",
+                   100, 2, TEXT, 0);
+        note_line(backup_status(), 140, PICKED);
+        screen_fill(LEFT + 20, MONITOR_Y + 158, WIDE - 40, 14, FAINT);
+        screen_fill(LEFT + 20, MONITOR_Y + 158, (WIDE - 40) * install_percent() / 100, 14, PICKED);
+        scene_line(r == 2 ? "DO NOT UNPLUG ANYTHING" : "leave the stick and power in", 190, 2, r == 2 ? PICKED : FAINT, 0);
+        if (r != 2)
+            scene_line("esc to stop", 243, 2, FAINT, 0);
+        screen_show(-1, -1);
+        changed = 0;
+        return;
+    }
     if (backup_running()) {
         int r = restore_running();
         scene_line(r == 2 ? "RESTORING" : r ? "PREPARING TO RESTORE" : backup_comparing() ? "COMPARING A BACKUP" :

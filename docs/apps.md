@@ -1,6 +1,6 @@
 # trapdoor: apps
 
-Written 2026-12-29. A stick's apps are listed on the first screen; starting one is not built. Decided by the user: **a folder per app** on the stick. The rest is a proposal.
+Written 2026-12-29. A stick's apps are listed on the first screen and start from there. Decided by the user: **a folder per app** on the stick. The rest is a proposal.
 
 ## What an app is
 
@@ -30,10 +30,10 @@ to it as the initial ramdisk, and a command line. Both apps there are today have
     Bare Metal A1200
     Linux - Amiberry
 
-    TOOLS
+    Settings    Tools
 
-Apps come and go as sticks are put in and taken out, and replace today's "Trapdoor" entry. Within a stick they are in
-the order of their folders' names. More than about five entries need a list that scrolls.
+Apps come and go as sticks are put in and taken out. Within a stick they are in the order of their folders' names. Four
+systems show at once; more scroll.
 
 ## Starting one
 
@@ -45,8 +45,8 @@ trapdoor does not load the app itself: it hands back to the boot loader, which k
    AXI clock, fills in `/chosen` (command line, ramdisk, `trapdoor,app-folder`) and starts the kernel with `booti`.
 4. If that fails it says so and resets the machine.
 
-Tried in QEMU with a plain U-Boot, as far as bare metal running from its folder. **Not yet tried on the machine.** It
-works over FEL; the boot loader for the NAND does not have the script yet (that is Install).
+Tried in QEMU with a plain U-Boot, as far as bare metal running from its folder, and on the machine over FEL. From the
+NAND the script comes with the stick's `boot.txt` ([boot/README.md](../boot/README.md)); no serial log of that yet.
 
 ## What is missing today
 
@@ -61,7 +61,5 @@ works over FEL; the boot loader for the NAND does not have the script yet (that 
 
 ## Order of work
 
-1. Read the app folders of one stick and list them.
-2. Start bare metal from the list (built; to be tried on the machine).
-3. A scrolling list, and a second stick.
-4. Linux from a stick.
+1. A second stick.
+2. Linux from a stick.

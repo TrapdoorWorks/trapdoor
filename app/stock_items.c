@@ -26,7 +26,7 @@ static void put_word(uint8_t *p, uint32_t v)
 }
 
 /* the sum of all words, with the stamp where the stored sum is */
-static uint32_t sum(const uint8_t *p, uint32_t size, uint32_t at)
+uint32_t stock_sum(const uint8_t *p, uint32_t size, uint32_t at)
 {
     uint32_t s = 0;
 
@@ -45,10 +45,10 @@ static int read_package(stock_page_fn read, uint32_t row, uint8_t *to)
     for (uint32_t i = 1; i < size / DATA; i++)
         if (read(row + i, to + (size_t)i * DATA))
             return -1;
-    return sum(to, size, 0x14) == word(to + 0x14) ? 0 : -1;
+    return stock_sum(to, size, 0x14) == word(to + 0x14) ? 0 : -1;
 }
 
-static const uint8_t *item(const uint8_t *package, const char *name, uint32_t *size)
+const uint8_t *stock_item(const uint8_t *package, const char *name, uint32_t *size)
 {
     uint32_t n = word(package + 0x20), total = word(package + 0x24);
 
@@ -81,7 +81,7 @@ static int read_boot0(stock_page_fn read, uint8_t *to, uint8_t *page, int *copy)
         uint32_t size = word(to + 16);
         if (i < 48 || memcmp(to + 4, "eGON.BT0", 8) || size < 1024 || size > STOCK_BOOT0_MAX || size % 4)
             continue;
-        if (sum(to, size, 12) == word(to + 12)) {
+        if (stock_sum(to, size, 12) == word(to + 12)) {
             *copy = c;
             return 0;
         }
@@ -93,15 +93,15 @@ static int read_boot0(stock_page_fn read, uint8_t *to, uint8_t *page, int *copy)
 static const uint8_t RETURN0[8] = { 0x00, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1 };
 
 /* NULL if this package is stock 1.0.5's: the items are there, with the instructions expected where we patch */
-static const char *stock_package(const uint8_t *package, struct stock_items *out)
+const char *stock_package_check(const uint8_t *package, struct stock_items *out)
 {
     uint32_t uboot_size = 0, monitor_size = 0;
 
-    out->uboot = item(package, "u-boot", &uboot_size);
-    out->monitor = item(package, "monitor", &monitor_size);
-    out->dtb = item(package, "dtb", &out->dtb_size);
-    out->soc_cfg = item(package, "soc-cfg", &out->soc_cfg_size);
-    out->scp = item(package, "scp", &out->scp_size);
+    out->uboot = stock_item(package, "u-boot", &uboot_size);
+    out->monitor = stock_item(package, "monitor", &monitor_size);
+    out->dtb = stock_item(package, "dtb", &out->dtb_size);
+    out->soc_cfg = stock_item(package, "soc-cfg", &out->soc_cfg_size);
+    out->scp = stock_item(package, "scp", &out->scp_size);
     if (!out->uboot || !out->monitor || !out->dtb || !out->soc_cfg || !out->scp)
         return "the boot package is not THE A1200's";
 
@@ -126,7 +126,7 @@ const char *stock_items_read(stock_page_fn read, uint8_t *package, uint8_t *boot
     for (c = 0; c < PACKAGE_COPIES; c++) {
         if (read_package(read, (uint32_t)(PACKAGE_BLOCK + 10 * c) * PPB, package))
             continue;
-        why = stock_package(package, out);
+        why = stock_package_check(package, out);
         if (!why)
             break;
     }
@@ -143,7 +143,7 @@ const char *stock_items_read(stock_page_fn read, uint8_t *package, uint8_t *boot
 
     memcpy(u + 0x9010, RETURN0, 8);             /* rewriting boot0 in the NAND */
     memcpy(u + 0x7b34, RETURN0, 8);             /* waiting for the helper processor */
-    put_word(u + 12, sum(u, STOCK_UBOOT_SIZE, 12));
+    put_word(u + 12, stock_sum(u, STOCK_UBOOT_SIZE, 12));
     put_word(m + 0x7ec, 0xd503201fu);           /* nop */
     /* boot0's DRAM parameters go into the helper processor's firmware, as boot0 does it */
     memcpy((uint8_t *)out->scp + 0x4008, boot0 + 0x38, 0x80);

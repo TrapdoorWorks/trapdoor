@@ -11,6 +11,7 @@
 #include "write_h6.h"
 #include "stock.h"
 #include "backup.h"
+#include "install.h"
 #include "restore.h"
 #include "console.h"
 #include "menu.h"
@@ -232,7 +233,7 @@ static void prefs_step(void)
         h6_make_dir(stick_write, "trapdoor/config", why, sizeof why) ||
         h6_write_file(stick_write, "trapdoor/config/prefs.txt", text, n, why, sizeof why)) {
         kprintf("prefs: not saved: %s\n", why);
-        menu_answer("the settings could not be saved");
+        menu_answer(why);              /* the reason: "the stick was not ejected...", say */
         return;
     }
     usb_h6_disk_flush();
@@ -254,11 +255,15 @@ static void serve(void)
     if (!checking) {
         backup_step();
         restore_step();
+        install_step();                         /* after backup_step(), which lists the backups for it */
         files_step();                           /* while it copies, this comes round again through app_pump() */
         apps_step();
         prefs_step();                           /* before stock_step(), which takes the stick away */
     }
-    if (backup_changed() | files_changed() | (have_screen && menu_changed()))
+    static int shown_percent;
+    int moved = install_running() && install_percent() != shown_percent;
+    shown_percent = install_percent();
+    if (moved | backup_changed() | files_changed() | (have_screen && menu_changed()))
         menu_draw();
 #ifndef QEMU
     hdmi_signal();                              /* after drawing: the picture is ready when it comes back */

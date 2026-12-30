@@ -1,28 +1,48 @@
 # trapdoor
 
-A new installer and boot choice for THE A1200, with no Linux underneath. See [docs/design.md](docs/design.md).
+A boot choice and installer for THE A1200, with no Linux underneath. It has its own menu on the TV. The stock system
+stays on the machine and still starts.
 
-**In progress:** a menu on the TV, started over FEL. It starts the stock system, and under **Tools**: **Backup**
-saves the whole NAND to the USB stick and checks the file against what it read; **Restore** writes back the blocks that
-differ; **Export** copies the owner's Kickstarts, disk images and built-in games, and stock's kernel and ramdisk, to
-`TheA1200Export` on the stick. They are licensed to the owner: do not share them. **Install** is not built yet.
+**Early:** installed on one machine. Installing needs the case open. Keep your backup.
+
+## What it does
+
+The first screen lists what can be started: **The A1200** (stock) and the apps on the USB stick
+([docs/apps.md](docs/apps.md)), with **Settings** ([docs/prefs.md](docs/prefs.md)) and **Tools** below.
+
+| Under Tools | |
+|---|---|
+| Backup | saves the whole NAND to the stick and checks the file against what it read |
+| Restore | writes back the blocks that differ |
+| Export | copies the owner's Kickstarts, disk images and built-in games, and stock's kernel and ramdisk, to `TheA1200Export` on the stick. They are licensed to the owner: do not share them |
+| Install | writes the boot loader to the NAND, so that the machine needs no PC ([docs/install.md](docs/install.md)) |
+| Remove trapdoor | puts stock's boot loader back |
+
+Once installed, the machine starts from the files on the stick. With no stick, the power button starts stock.
+
+## Folders
 
 | Folder | |
 |---|---|
-| `app/` | the program U-Boot starts: screen, menu, caches |
+| `app/` | the program: screen, menu, the Tools jobs, starting stock and apps |
 | `common/` | USB and lettering, from [BareMetal1200](https://github.com/TrapdoorWorks/BareMetal1200) at `9776828` |
 | `common/nand/` | page decoding and error correction, from trapdoor-linux's `kernel/nand/ftl` |
 | `common/stick/` | FAT32 and exFAT reading and writing, from BareMetal1200 |
-| `boot/` | boot loader, from [trapdoor-linux](https://github.com/TrapdoorWorks/trapdoor-linux) at `8204f74` |
+| `boot/` | boot loader ([boot/README.md](boot/README.md)), from [trapdoor-linux](https://github.com/TrapdoorWorks/trapdoor-linux) at `8204f74` |
 | `pc/` | what starts it from a PC |
-| `test/` | runs the menu in QEMU |
+| `stock-fel/` | starts stock from a PC, without its boot0 |
+| `test/` | tests on a PC, and the menu in QEMU |
 | `tools/` | the serial watcher, source lines for a crash report, and `nandsum.py` to check `nand sum` against a backup |
+| `docs/` | how it works ([docs/design.md](docs/design.md)) and what stock needs ([docs/booting-stock.md](docs/booting-stock.md)) |
 
 ## Building (Linux or WSL)
 
     ./build.sh              # out/trapdoor.bin
-    boot/build.sh work      # work/boot/out/u-boot-fel.bin
+    boot/build.sh work      # the boot loaders, and the stick's trapdoor/boot/ in work/boot/out/stick
     test/qemu.sh            # the menu in QEMU, with pictures of it
+
+`.github/workflows/build.yml` does the first two on GitHub, runs the tests that need no stock dump, and keeps the
+results with the run.
 
 A start folder for Windows is `pc/start.cmd` and `pc/uEnv.txt` with `trapdoor.bin`, `u-boot-fel.bin` and `sunxi-fel.exe`.
 

@@ -6,8 +6,9 @@ login prompt on 2026-12-29.
 
 1. `boot/build.sh`
 2. `stock-fel/build.sh <folder>`, where the folder holds `u-boot.bin`, `monitor.bin`, `dtb.bin`, `soc-cfg.bin`, `scp.bin`
-   and `boot0.bin` out of a backup of your own machine. Nothing here takes them out of a backup yet, and they are not
-   part of this repository.
+   and `boot0.bin` out of a backup of your own machine; they are not part of this repository. trapdoor's own menu takes
+   them straight from the NAND (`app/stock_items.c`, tried on a backup with `test/stock_items.sh`), but that writes the
+   patched files, not the raw ones `prepare.py` reads.
 3. Copy `sunxi-fel.exe` into `out/stock-fel` and run `start.cmd` with the machine in FEL mode.
 
 The offsets patched in `prepare.py` are those of stock 1.0.5.

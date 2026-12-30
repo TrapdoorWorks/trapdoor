@@ -12,4 +12,5 @@ SECTIONS
     __stack_top = .;
     . += 0x4000;
     __fault_stack_top = .;
+    ASSERT(. <= 0x46000000, "the program runs into the USB controller's memory")
 }

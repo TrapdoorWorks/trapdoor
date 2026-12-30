@@ -148,6 +148,12 @@ done
 # what goes in the u-boot item of stock's boot package, behind its 4 KB; the item holds 768 KB
 cp u-boot.bin "$O/loader-u-boot.bin"
 [ $(($(stat -c %s u-boot.bin) + 4096)) -le 786432 ] || { echo "the loader does not fit stock's u-boot item"; exit 1; }
+# the monitor item: a stub in front of BL31. Install puts both on the NAND, and checks them against these sums
+cp "$BL31" "$W/bl31-pkg.bin"
+${CROSS_COMPILE}gcc -c -DBL31_FILE='"bl31-pkg.bin"' -Wa,-I"$W" "$HERE/loader/monitor.S" -o "$W/monitor.o"
+${CROSS_COMPILE}objcopy -O binary --only-section=.text "$W/monitor.o" "$STICK/monitor.bin"
+cp "$O/loader-u-boot.bin" "$STICK/"
+(cd "$STICK" && sha256sum loader-u-boot.bin monitor.bin > loader.sha256)
 # to try the loader over FEL
 cp "$O/sunxi-spl.bin" "$O/loader-fel.bin"; truncate -s 32768 "$O/loader-fel.bin"
 dd if=u-boot-sunxi-with-spl.bin bs=32768 skip=1 status=none >> "$O/loader-fel.bin"

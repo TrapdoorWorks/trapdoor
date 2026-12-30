@@ -14,4 +14,7 @@ int restore_running(void);      /* 0, 1 reading only, 2 writing */
 int restore_planned(void);      /* blocks a finished preview found to write; -1 without one */
 void restore_forget(void);      /* that preview is not to be written */
 int restore_percent(void);      /* how far what runs has got */
+#include <stdint.h>
+/* erase a block, program a raw block's pages and read them back, for install.c too: 0, or -1 */
+int restore_write_block(uint32_t b, const uint8_t *raw);
 #endif

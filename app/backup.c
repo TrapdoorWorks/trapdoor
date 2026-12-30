@@ -11,6 +11,7 @@
 #include "backup_int.h"
 #include "nand.h"
 #include "restore.h"
+#include "install.h"
 #include "sha256.h"
 #include "perf_h6.h"
 #include "share_h6.h"
@@ -835,7 +836,7 @@ int backup_comparing(void)
 
 int backup_running(void)
 {
-    return state != IDLE || want_start || want_compare >= 0 || restore_running();
+    return state != IDLE || want_start || want_compare >= 0 || restore_running() || install_running();
 }
 
 void backup_forget(void)

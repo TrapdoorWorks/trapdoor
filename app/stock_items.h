@@ -22,6 +22,12 @@ struct stock_items {
     int package_copy, boot0_copy;
 };
 
+/* the pieces of the above that Install works with: the sum boot0 checks (with the sum's own place at byte `at`), an
+ * item of a package by name, and whether a package is stock 1.0.5's (fills the items), NULL or why not */
+uint32_t stock_sum(const uint8_t *p, uint32_t size, uint32_t at);
+const uint8_t *stock_item(const uint8_t *package, const char *name, uint32_t *size);
+const char *stock_package_check(const uint8_t *package, struct stock_items *out);
+
 /* Fill the two buffers (STOCK_PACKAGE_MAX and STOCK_BOOT0_MAX bytes) from the chip, check them and patch U-Boot and
  * the monitor in place. NULL, or why stock cannot be started. */
 const char *stock_items_read(stock_page_fn read, uint8_t *package, uint8_t *boot0, struct stock_items *out);
