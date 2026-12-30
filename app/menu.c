@@ -43,6 +43,9 @@ static const char *const setup_items[] = {
 };
 #define COUNT(a)    ((int)(sizeof a / sizeof *a))
 
+static const char *restore_items[BACKUPS_MOST + 1];    /* the backups on the stick, and "Back" */
+static int restoring;               /* the page with them is up */
+
 static int setup;                   /* the second page is up */
 static const char *const *items = boot_items;
 static int count = COUNT(boot_items);
@@ -118,8 +121,49 @@ static void page(int second)
     changed = 1;
 }
 
+/* the list arrives after the page does */
+static void restore_fill(void)
+{
+    int n = backup_count();
+
+    for (int i = 0; i < n; i++)
+        restore_items[i] = backup_label(i);
+    restore_items[n] = "Back";
+    items = restore_items;
+    count = n + 1;
+    if (at >= count)
+        at = 0;
+}
+
+static void restore_page(int up)
+{
+    restoring = up;
+    answer = "";
+    changed = 1;
+    if (up) {
+        at = 0;
+        restore_fill();
+        backup_list();
+    } else {
+        page(1);
+        at = 3;                                 /* "Restore a backup" is where we were */
+    }
+}
+
 static void choose(void)
 {
+    if (restoring) {
+        if (at == count - 1)
+            restore_page(0);
+        else
+            backup_compare(at);
+        changed = 1;
+        return;
+    }
+    if (setup && at == 3) {                     /* Restore a backup: so far, compare one */
+        restore_page(1);
+        return;
+    }
     if (!setup && at == count - 1) {
         page(1);
         return;
@@ -164,7 +208,9 @@ void menu_key(const uint8_t report[8])
                 backup_stop();
             continue;
         }
-        if (k == 0x29 && setup)                         /* Esc */
+        if (k == 0x29 && restoring)                     /* Esc */
+            restore_page(0);
+        else if (k == 0x29 && setup)
             page(0);
         else if (k == 0x52)                             /* up */
             move(-1);
@@ -275,6 +321,8 @@ static void note_line(const char *text, int y, uint32_t colour)
 
 void menu_draw(void)
 {
+    if (restoring)
+        restore_fill();
     if (!on) {
         screen_fill(0, 0, SCREEN_W, SCREEN_H, 0);
         screen_show(-1, -1);
@@ -288,9 +336,9 @@ void menu_draw(void)
     }
     scene_draw();
     scene_line("TRAPDOOR", 14, 4, 0, 1);
-    scene_line(setup ? "setup" : "start which system?", 46, 1, FAINT, 0);
+    scene_line(restoring ? "compare a backup" : setup ? "setup" : "start which system?", 46, 1, FAINT, 0);
     if (backup_running()) {
-        scene_line("BACKING UP THIS MACHINE", 100, 2, TEXT, 0);
+        scene_line(backup_comparing() ? "COMPARING A BACKUP" : "BACKING UP THIS MACHINE", 100, 2, TEXT, 0);
         note_line(backup_status(), 140, PICKED);
         scene_line("leave the stick and power in", 190, 2, FAINT, 0);
         scene_line("esc to stop", 243, 2, FAINT, 0);

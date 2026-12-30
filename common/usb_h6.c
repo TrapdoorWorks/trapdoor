@@ -17,6 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "copy_h6.h"
 #include "kept_h6.h"
 #include "perf_h6.h"
 #include "queue_h6.h"
@@ -1146,8 +1147,7 @@ static int transfer(uint32_t lba, uint32_t count, void *data, int write)
         const uint8_t cdb[10] = { write ? 0x2a : 0x28, 0, lba >> 24, lba >> 16, lba >> 8, lba, 0, n >> 8, n, 0 };
 
         if (write)
-            for (uint32_t i = 0; i < n * 512; i++)
-                b[i] = p[i];
+            h6_copy((void *)b, p, n * 512);
         uint64_t at = ticks();
         int failed = scsi(cdb, 10, n * 512, !write);
         h6_perf_add(write ? H6_PERF_STICK_WRITE : H6_PERF_STICK_READ, ticks() - at);
@@ -1157,8 +1157,7 @@ static int transfer(uint32_t lba, uint32_t count, void *data, int write)
             return -1;
         }
         if (!write)
-            for (uint32_t i = 0; i < n * 512; i++)
-                p[i] = b[i];
+            h6_copy(p, (const void *)b, n * 512);
         if (write)
             h6_kept_written(lba, n, p);
         else if (short_read)

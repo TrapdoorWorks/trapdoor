@@ -34,6 +34,13 @@
 #define PHY_LOCKED      0x01
 
 /* gcc may call these for structure copies and clearing, and common/nand uses them */
+size_t strlen(const char *s)
+{
+    const volatile char *p = s;
+    while (*p)
+        p++;
+    return (size_t)(p - s);
+}
 int strcmp(const char *a, const char *b)
 {
     while (*a && *a == *b)
@@ -276,6 +283,16 @@ int main(void)
 
     uintptr_t xhci = controller();
     int found = xhci ? usb_h6_init(xhci, DMA, 0x100000) : 0;
+#ifndef QEMU
+    /* the leftmost socket and the floppy drive's have an EHCI controller each, with an OHCI one for slower devices */
+    if (xhci) {
+        usb_h6_power_on_ehci();
+        usb_h6_ehci(0x05101000);
+        usb_h6_ohci(0x05101400);
+        usb_h6_ehci(0x05311000);
+        usb_h6_ohci(0x05311400);
+    }
+#endif
     kprintf("USB: %d input devices\n", found);
 
     static char line[] = "USB input devices found: 0";

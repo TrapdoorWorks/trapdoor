@@ -10,6 +10,7 @@
 #include "backup.h"
 #include "nand.h"
 #include "sha256.h"
+#include "perf_h6.h"
 #include "share_h6.h"
 #include "support.h"
 #include "thea_mark.h"
@@ -22,12 +23,19 @@
 #define VOTES       5
 #define READS       24          /* tries at getting VOTES good reads of a page */
 
-static uint8_t raw[BLOCK_RAW];
+static uint8_t raw[BLOCK_RAW] __attribute__((aligned(16))), file_block[BLOCK_RAW] __attribute__((aligned(16)));
 static uint32_t sum[BLOCKS_MOST];
 static char unchecked[0x10000];
 static unsigned unchecked_length;
 
-static enum { IDLE, COPY, CHECK } state;
+static enum { IDLE, COPY, CHECK, COMPARE } state;
+static struct {
+    char name[80], label[30];
+} found[BACKUPS_MOST];
+static int found_count;
+static int want_list, want_compare = -1;
+static uint32_t differ;
+static char wanted_sum[65];
 static h6_job_t job;
 static sha256_t sha;
 static share_entry_t file;
@@ -85,6 +93,16 @@ static uint64_t ticks(void)
     uint64_t t;
     __asm__ volatile("mrs %0, CNTPCT_EL0" : "=r"(t));
     return t;
+}
+
+/* where checking and comparing spend their time, in counter ticks */
+static struct { uint64_t nand, ecc, file, sha; } spent;
+
+static uint32_t in_ms(uint64_t t)
+{
+    uint64_t f;
+    __asm__ volatile("mrs %0, CNTFRQ_EL0" : "=r"(f));
+    return (uint32_t)(t * 1000 / f);
 }
 
 static uint64_t in_seconds(uint64_t t)
@@ -214,11 +232,19 @@ static int page(uint32_t block, unsigned p, uint8_t *out)
     int reads = 0;
 
     for (int r = 0; r < READS && reads < VOTES; r++) {
-        if (nand_read(row, got[reads]))
+        uint64_t t = ticks();
+        int failed = nand_read(row, got[reads]);
+        spent.nand += ticks() - t;
+        if (failed)
             continue;
         /* error correction that fails is slow: not tried again on bytes it has failed on already */
-        if (!(reads && !memcmp(got[reads], got[reads - 1], NAND_PAGE)) && decoded(got[reads], p, out))
-            return 0;
+        if (!(reads && !memcmp(got[reads], got[reads - 1], NAND_PAGE))) {
+            t = ticks();
+            int ok = decoded(got[reads], p, out);
+            spent.ecc += ticks() - t;
+            if (ok)
+                return 0;
+        }
         reads++;
     }
     if (reads < VOTES)
@@ -298,10 +324,232 @@ static void progress(const char *what)
         kprintf("backup: %s\n", status);
 }
 
+/* ---- comparing a backup with the NAND ---- */
+
+static int ends(const char *s, const char *ending)
+{
+    int n = (int)strlen(s), m = (int)strlen(ending);
+    return n >= m && !strcmp(s + n - m, ending);
+}
+
+/* a small text file on the stick, as a string: its length, or -1 */
+static int text_file(const char *file_name, const char *ending, char *to, int most)
+{
+    share_entry_t root, entry;
+    char p[128];
+
+    put(put(put(p, folder), file_name), ending);
+    share_root(&root);
+    if (share_lookup(&root, p, &entry) != 1)
+        return -1;
+    int n = share_read(&entry, 0, to, most - 1);
+    if (n < 0)
+        return -1;
+    to[n] = 0;
+    return n;
+}
+
+/* backup*.raw files that have a checksum beside them */
+static void list(void)
+{
+    share_entry_t root, dir, entry;
+    share_dir_t at_dir;
+
+    found_count = 0;
+    if (!usb_h6_disk_sectors()) {
+        say("put a USB stick in first");
+        return;
+    }
+    if (share_open(stick_read)) {
+        say("FAILED: cannot read the stick");
+        return;
+    }
+    put(folder, there("trapdoor") == 1 ? "trapdoor/" : "");
+    share_root(&root);
+    if (share_lookup(&root, folder, &dir) != 1 || share_dir_open(&dir, &at_dir)) {
+        say("FAILED: cannot read the stick");
+        return;
+    }
+    while (found_count < BACKUPS_MOST && share_dir_next(&at_dir, &entry) == 1) {
+        if (entry.directory || strlen(entry.name) >= sizeof found->name || !ends(entry.name, ".raw") ||
+            memcmp(entry.name, "backup", 6))
+            continue;
+        put(found[found_count].name, entry.name);
+        found_count++;
+    }
+    int kept = 0;
+    for (int i = 0; i < found_count; i++) {
+        char text[128];
+        if (text_file(found[i].name, ".sha256", text, sizeof text) < 64)
+            continue;
+        if (kept != i)
+            put(found[kept].name, found[i].name);
+        /* the owner's label if there is one, else the end of the name, which tells them apart */
+        int n = text_file(found[kept].name, ".label", text, 29);
+        while (n > 0 && (text[n - 1] == '\n' || text[n - 1] == '\r' || text[n - 1] == ' '))
+            text[--n] = 0;
+        int length = (int)strlen(found[kept].name) - 4;     /* without ".raw" */
+        if (n <= 0) {
+            const char *tail = found[kept].name + (length > 12 ? length - 12 : 0);
+            char *end = put(text, "backup ..");
+            while (*tail && *tail != '.')
+                *end++ = *tail++;
+            *end = 0;
+        }
+        put(found[kept].label, text);
+        kprintf("backup %d: %s%s (%s)\n", kept, folder, found[kept].name, found[kept].label);
+        kept++;
+    }
+    found_count = kept;
+    say(kept ? "pick one: nothing is written" : "no backup on this stick");
+}
+
+static void compare(int i)
+{
+    const char *not;
+    char text[128];
+    share_entry_t root;
+
+    if (i < 0 || i >= found_count) {
+        say("no such backup");
+        return;
+    }
+    if ((not = nand_open(chip))) {
+        fail(not);
+        return;
+    }
+    blocks = nand_blocks();
+    put(put(path, folder), found[i].name);
+    if (share_open(stick_read) || text_file(found[i].name, ".sha256", text, sizeof text) < 64 ||
+        (share_root(&root), share_lookup(&root, path, &file) != 1)) {
+        fail("cannot read the backup");
+        return;
+    }
+    memcpy(wanted_sum, text, 64);
+    wanted_sum[64] = 0;
+    if (file.size != (uint64_t)blocks * BLOCK_RAW) {
+        fail("that file is not the size of a backup");
+        return;
+    }
+    sha256_start(&sha);
+    at = 0;
+    shown = -1;
+    began = seconds();
+    state = COMPARE;
+    memset(&tally, 0, sizeof tally);
+    unchecked_length = 0;
+    differ = 0;
+    memset(&spent, 0, sizeof spent);
+    h6_perf_reset();
+    kprintf("backup: comparing %s\n", path);
+    progress("comparing");
+}
+
+static int file_read(uint8_t *to)
+{
+    uint64_t t = ticks();
+    int ok = share_read(&file, (uint64_t)at * BLOCK_RAW, to, BLOCK_RAW) == BLOCK_RAW;
+    spent.file += ticks() - t;
+    return ok;
+}
+
+/* what the pass that just ended spent; the stick's own share of the file reads is what the USB driver counted */
+static void report(const char *pass)
+{
+    uint64_t f;
+    uint32_t runs = 0, average = 0, worst = 0;
+
+    __asm__ volatile("mrs %0, CNTFRQ_EL0" : "=r"(f));
+    h6_perf_get(H6_PERF_STICK_READ, (uint32_t)f, &runs, &average, &worst);
+    uint32_t usb = (uint32_t)((uint64_t)runs * average / 1000), file_ms = in_ms(spent.file);
+    kprintf("timers, %s, in ms: stick USB %d (%d reads), stick copying %d, checksum %d, NAND %d, ECC %d\n", pass,
+            (int)usb, (int)runs, (int)(file_ms > usb ? file_ms - usb : 0), (int)in_ms(spent.sha), (int)in_ms(spent.nand),
+            (int)in_ms(spent.ecc));
+    memset(&spent, 0, sizeof spent);
+    h6_perf_reset();
+}
+
+/* one block of the chip, read as a backup reads it, against the file's */
+static void compare_step(void)
+{
+    if (!file_read(file_block)) {
+        fail("cannot read the backup");
+        return;
+    }
+    /* the file is checked as it goes by: a comparison writes nothing, so a damaged one can be told at the end */
+    uint64_t t = ticks();
+    sha256_add(&sha, file_block, BLOCK_RAW);
+    spent.sha += ticks() - t;
+    if (marked(at)) {
+        tally.bad++;
+        for (int i = 0; i < BLOCK_RAW; i++)
+            if (file_block[i] && file_block[i] != 0xff) {
+                kprintf("backup: block %d is bad here, and the backup has data for it\n", (int)at);
+                break;
+            }
+    } else {
+        int pages = 0;
+        for (int p = 0; p < NAND_PPB; p++) {
+            if (page(at, p, raw + p * NAND_PAGE)) {
+                fail("a page of the NAND cannot be read");
+                return;
+            }
+            pages += memcmp(raw + p * NAND_PAGE, file_block + p * NAND_PAGE, NAND_PAGE) != 0;
+        }
+        if (pages) {
+            differ++;
+            kprintf("backup: block %d differs in %d pages\n", (int)at, pages);
+        }
+    }
+    if (++at < blocks) {
+        progress("comparing");
+        return;
+    }
+    state = IDLE;
+    report("comparing");
+    uint8_t digest[32];
+    char got_sum[65];
+    sha256_end(&sha, digest);
+    hex(got_sum, digest, 32);
+    if (strcmp(got_sum, wanted_sum)) {
+        fail("the backup file is damaged");
+        return;
+    }
+    kprintf("backup: the file matches its checksum\n");
+    char s[sizeof status];
+    put(number(put(s, ""), differ), differ == 1 ? " block differs, nothing written" : " blocks differ, nothing written");
+    kprintf("backup: %d s in all, %d bad blocks skipped\n", (int)(seconds() - began), (int)tally.bad);
+    say(s);
+}
+
 /* Both are asked for from the menu, inside the keyboard's handling in the middle of the USB driver, where nothing may
  * wait on USB: so they are only noted here and done by backup_step(). */
 static int want_start, want_stop;
 static void stop(void);
+
+void backup_list(void)
+{
+    if (state == IDLE)
+        want_list = 1;
+}
+
+void backup_compare(int i)
+{
+    if (state == IDLE && want_compare < 0) {
+        want_compare = i;
+        say("starting");
+    }
+}
+
+int backup_count(void)
+{
+    return found_count;
+}
+
+const char *backup_label(int i)
+{
+    return found[i].label;
+}
 
 void backup_start(void)
 {
@@ -476,7 +724,20 @@ void backup_step(void)
         stop();
         return;
     }
-    if (state == COPY)
+    if (want_list) {
+        want_list = 0;
+        list();
+        return;
+    }
+    if (want_compare >= 0) {
+        int i = want_compare;
+        want_compare = -1;
+        compare(i);
+        return;
+    }
+    if (state == COMPARE)
+        compare_step();
+    else if (state == COPY)
         copy_step();
     else if (state == CHECK)
         check_step();
@@ -488,13 +749,19 @@ static void stop(void)
         return;
     if (state == COPY)
         h6_job_cancel(&job);
+    int copying = state == COPY || state == CHECK;
     state = IDLE;
-    say("stopped: there is no backup from this run");
+    say(copying ? "stopped: there is no backup from this run" : "stopped: nothing was written");
+}
+
+int backup_comparing(void)
+{
+    return state == COMPARE || want_compare >= 0;
 }
 
 int backup_running(void)
 {
-    return state != IDLE || want_start;
+    return state != IDLE || want_start || want_compare >= 0;
 }
 
 const char *backup_status(void)

@@ -6,19 +6,19 @@
  * right. A sector has four places it can be in, so that busy parts of the stick that lie a multiple of the same distance
  * apart do not push each other out; the one longest unused makes way.
  */
+#include "copy_h6.h"
 #include "kept_h6.h"
 
 #define SETS    1024
 #define WAYS    4               /* 2 MB in all */
 
-static uint8_t data_kept[SETS][WAYS][512];
+static uint8_t data_kept[SETS][WAYS][512] __attribute__((aligned(16)));
 static uint32_t name[SETS][WAYS];       /* the sector's number + 1, 0 for none */
 static uint32_t used[SETS][WAYS], turn;
 
 static void copy(uint8_t *to, const uint8_t *from)
 {
-    for (int k = 0; k < 512; k++)
-        to[k] = from[k];
+    h6_copy(to, from, 512);
 }
 
 /* the way the sector is in, or -1 */

@@ -7,6 +7,7 @@
  * the H6, so the file also builds on a PC (sharetest/).
  */
 
+#include "copy_h6.h"
 #include <stdint.h>
 
 #include "share_h6.h"
@@ -23,7 +24,7 @@ static struct {
     unsigned shift;             /* a cluster is 1 << shift sectors */
 } fs;
 
-static uint8_t window[WINDOW * SECTOR];
+static uint8_t window[WINDOW * SECTOR] __attribute__((aligned(16)));
 static uint32_t window_first, window_count;
 static uint8_t fat_sector[SECTOR];
 static uint32_t fat_at;
@@ -55,8 +56,7 @@ static int same(const uint8_t *p, const char *text)
 
 static void copy(uint8_t *to, const uint8_t *from, uint32_t n)
 {
-    while (n--)
-        *to++ = *from++;
+    h6_copy(to, from, n);
 }
 
 static void clear(void *p, uint32_t n)
