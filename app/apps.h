@@ -9,7 +9,7 @@
 
 struct app {
     char folder[64], name[APP_NAME + 1], args[256];
-    char kernel[200], initrd[200];      /* from the stick's top: app.txt gives them from the app's folder */
+    char kernel[200], initrd[200], dtb[200];      /* from the stick's top: app.txt gives them from the app's folder */
 };
 
 /* Read them, after share_open(): how many, in the order of their folders' names. A folder is left out when its app.txt

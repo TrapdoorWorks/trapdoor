@@ -225,6 +225,8 @@ static int hdmi_on(void)
 	return dw_hdmi_enable(&hdmi, &mode_720p);
 }
 
+void thea_flash_on(void);		/* cmd/thea_flash.c */
+
 static int thea_h6_video_probe(struct udevice *dev)
 {
 	struct video_uc_plat *plat = dev_get_uclass_plat(dev);
@@ -237,7 +239,7 @@ static int thea_h6_video_probe(struct udevice *dev)
 
 #ifdef THEA_ALWAYS_SCREEN		/* the build for FEL, see boot/build.sh */
 	writel(0x11717777, PL_CFG);
-	setbits_le32(PL_DATA, BIT(7));		/* floppy light: started */
+	thea_flash_on();			/* floppy light: starting */
 #else
 	/* the screen stays dark on the way to Linux: thea_screen is set for a double tap (cmd/thea_stick.h) */
 	if (!env_get("thea_screen"))
@@ -267,7 +269,7 @@ static int thea_h6_video_probe(struct udevice *dev)
 	video_set_flush_dcache(dev, 1);
 
 #ifdef THEA_ALWAYS_SCREEN
-	setbits_le32(PL_DATA, BIT(6));		/* hard drive light: done */
+	clrbits_le32(PL_DATA, BIT(6));		/* hard drive light: dark while the machine starts */
 #endif
 	printf("thea-hdmi: 1280x720 on\n");
 

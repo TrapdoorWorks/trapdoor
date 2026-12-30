@@ -30,6 +30,7 @@ fetch "$UBOOT_REPO" "$W/u-boot" $UBOOT_COMMIT
 cd "$W/u-boot"
 for p in "$HERE"/u-boot/*.patch; do patch -p1 -s < "$p"; done
 cp -r "$HERE/u-boot/new/." .
+echo 'obj-y += thea_flash.o' >> cmd/Makefile
 C="./scripts/config --file .config"
 # What the boot loader does: read the kernel and ramdisk from block 64, wait for the power button, boot Linux.
 # Two taps of the button, with a USB stick that holds baremetal/bin/Emu68.img, start that instead (bare metal, from
@@ -68,7 +69,7 @@ make orangepi_3_defconfig
 $C --set-str DEFAULT_DEVICE_TREE sun50i-h6-thea1200 --set-str OF_LIST sun50i-h6-thea1200
 $C --disable SUNXI_DRAM_H6_LPDDR3 --enable SUNXI_DRAM_H6_DDR3_1333 --disable TOOLS_MKEFICAPSULE --disable EFI_CAPSULE_ON_DISK
 $C --set-val TEXT_BASE 0x4a001000 --disable ENV_IS_IN_FAT --enable FS_EXFAT --enable VIDEO_THEA_H6 --disable VIDEO_LOGO --enable CMD_CACHE --enable ENV_IS_NOWHERE --set-str BOOTCOMMAND "$BOOTCMD_SED" \
-  --set-str PREBOOT "mw.l 0x07022000 0x11717777" --set-val BOOTDELAY 1 \
+  --set-str PREBOOT "mw.l 0x07022000 0x11717777; thea_flash" --set-val BOOTDELAY 1 \
   --enable DEBUG_UART --enable DEBUG_UART_NS16550 --set-val DEBUG_UART_BASE 0x05000000 --set-val DEBUG_UART_CLOCK 24000000 \
   --set-val DEBUG_UART_SHIFT 2 --enable DEBUG_UART_ANNOUNCE \
   --enable HAS_CUSTOM_SYS_INIT_SP_ADDR --set-val CUSTOM_SYS_INIT_SP_ADDR 0x4a400000

@@ -17,6 +17,7 @@ to it as the initial ramdisk, and a command line. Both apps there are today have
     args=
 
 - **An app lives in its own folder** (decided by the user). Paths in `app.txt` are from that folder.
+- `dtb` is optional: the app's own device tree. Without it the app gets U-Boot's. Linux needs its own.
 - `initrd` is optional, and bare metal needs none: the Kickstart is the one its loaded configuration names.
 - `name` and `kernel` are needed. A folder without them, or whose kernel is not there, is not listed.
 - The folder's name means nothing; adding an app is copying a folder.

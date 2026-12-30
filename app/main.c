@@ -32,7 +32,8 @@
 #define PL_BUTTON   (1u << 3)       /* the power button: low while pressed */
 #define PL_POWER    (1u << 4)
 #define PL_HDD      (1u << 6)
-#define PL_FLOPPY   (1u << 7)       /* yellow: lit while the menu is off, as a standby light */
+#define PL_FLOPPY   (1u << 7)       /* yellow: flashes until the button counts, then lit while the menu is off */
+#define BLINK_MODE  0x0700010cUL
 #define DE_GATE     0x0300160cUL
 #define DE_FB_ADDR  0x01101810UL    /* the address the display engine is showing */
 #define SCREEN_SIZE (SCREEN_W * SCREEN_H * 4)
@@ -90,6 +91,40 @@ void usb_h6_pad(int pad, uint16_t state) { menu_pad(pad, state); }
 /* ---------------------------------------------------------------- */
 
 static int have_screen;
+
+#ifndef QEMU
+static int button_ready;        /* a press of the power button counts, so the floppy light may be solid */
+static int stick_seen;          /* the stick has been read: its settings may switch the menu on by themselves */
+
+static uint64_t ticks(uint64_t *hz)
+{
+    uint64_t now;
+    __asm__ volatile("mrs %0, CNTFRQ_EL0; mrs %1, CNTPCT_EL0" : "=r"(*hz), "=r"(now));
+    return now;
+}
+
+static int usb_changed;         /* something was plugged in or pulled out: flash again until it is dealt with */
+static uint64_t since;          /* when the wait to be ready began */
+
+/* what the core that flashes the floppy light is to do (boot/tf-a/.../thea_blink.S): 0 leave it, 2 flash */
+static void blink(uint32_t beats)
+{
+    if (rd32le(BLINK_MODE) != beats)
+        wr32le(BLINK_MODE, beats);
+}
+
+void usb_h6_changed(void)
+{
+    uint64_t hz;
+
+    if (!button_ready)
+        return;
+    button_ready = 0;
+    usb_changed = 1;
+    since = ticks(&hz);
+    blink(2);
+}
+#endif
 
 #ifndef QEMU
 #define RTC_SEEN    0x0700011cUL    /* a general register of the RTC: it lasts over a restart, not without power */
@@ -174,8 +209,25 @@ static void hdmi_signal(void)
  * when off */
 static void power_light(void)
 {
-    uint32_t v = rd32le(PL_DATA), want = (v & ~(PL_POWER | PL_FLOPPY | PL_HDD)) | (menu_on() ? PL_POWER : PL_FLOPPY);
     static uint32_t beat;
+    uint64_t hz, now = ticks(&hz);
+
+    /* ready once the stick has been read, or there is none to wait for; after a change, a moment at least, so that
+     * it shows */
+    if (!since)
+        since = now;
+    int stick = usb_h6_disk_sectors() != 0;
+    if (!button_ready && (usb_changed ? now - since > 3 * hz / 2 && (!stick || stick_seen)
+                                      : stick_seen || (!stick && now - since > 3 * hz)))
+        button_ready = 1;
+    uint32_t v = rd32le(PL_DATA), want = v & ~(PL_POWER | PL_FLOPPY | PL_HDD);
+    if (menu_on())
+        want |= PL_POWER;
+    else if (button_ready)
+        want |= PL_FLOPPY;
+    else
+        want |= v & PL_FLOPPY;          /* flashing: the other core's */
+    blink(menu_on() || button_ready ? 0 : 2);
     if ((backup_running() || files_running()) && (++beat & 1))       /* one flicker a step: still alive */
         want |= PL_HDD;
     if (v != want)
@@ -218,6 +270,10 @@ static void apps_step(void)
         }
     }
     menu_prefs(read ? &prefs : 0, have);
+#ifndef QEMU
+    if (have)
+        stick_seen = 1;
+#endif
     for (int i = 0; i < n; i++)
         kprintf("app: %s, %s\n", found[i].name, found[i].kernel);
     found_count = n;
@@ -427,8 +483,11 @@ int main(void)
     crash_init();
 
 #ifndef QEMU
-    /* standby: the floppy light on, hard drive and power off, whatever the boot loader left */
-    wr32le(PL_DATA, (rd32le(PL_DATA) & ~(PL_HDD | PL_POWER)) | PL_FLOPPY);
+    /* starting: the hard drive light off, the floppy light flashing, whatever the boot loader left */
+    uint32_t note = rd32le(0x0700011cUL);
+    int exited = note == 0x54484541 || note == 0x5448454d;
+    wr32le(PL_DATA, (rd32le(PL_DATA) & ~(PL_HDD | PL_POWER | PL_FLOPPY)) | (exited ? PL_POWER : PL_FLOPPY));
+    blink(exited ? 0 : 2);
     /* the button's pin an input, the three lights' outputs */
     wr32le(PL_CONFIG, (rd32le(PL_CONFIG) & ~((0xffu << 12) | (0xffu << 24))) | (1u << 16) | (1u << 24) | (1u << 28));
 #endif

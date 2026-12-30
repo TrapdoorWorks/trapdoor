@@ -5,12 +5,18 @@ Written 2026-12-30. Built (app/install.c, app/package.c) and tried in QEMU with 
 
 ## How it is done
 
-The one supported way, and the one proven for writing the NAND:
+**The first time**, with nothing of trapdoor on the NAND yet, it has to be started from a PC:
 
 1. Take off the cover.
 2. Hold the FEL button and start the machine.
 3. Run `start.cmd` on the PC. trapdoor starts from the PC, not from the NAND.
 4. Tools, Install.
+
+**An update**, on a machine that already starts trapdoor from the NAND: put the new files on the stick, power on as
+usual, and choose Tools, Install. No PC and no open case. It writes the same blocks in the same way, with the same
+checks. Done this way on one machine, 2026-12-30.
+
+FEL is still the way back if a new loader does not start (below).
 
 ## What is written
 

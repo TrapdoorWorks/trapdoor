@@ -30,6 +30,7 @@ void launch_prepare(const struct app *a)
     at = put(at, end, "app_dir=", folder);
     at = put(at, end, "app_kernel=", a->kernel);
     at = put(at, end, "app_initrd=", a->initrd);
+    at = put(at, end, "app_dtb=", a->dtb);
     at = put(at, end, "app_args=", a->args);
     *at = 0;
 }

@@ -88,6 +88,7 @@ static void wait_for_button(void)
     uint64_t hz, since, now;
     int was;
 
+    wr32le(0x0700010cUL, 0);       /* the flashing core leaves the light alone */
     wr32le(PL_DATA, (rd32le(PL_DATA) & ~(PL_HDD | PL_POWER)) | PL_FLOPPY);
     wr32le(PL_CONFIG, (rd32le(PL_CONFIG) & ~((0xffu << 12) | (0xffu << 24))) | (1u << 16) | (1u << 24) | (1u << 28));
     kprintf("stockboot: waiting for power button\n");

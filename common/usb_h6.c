@@ -199,6 +199,11 @@ static uint64_t now_us(void)
     return t / (f / 1000000);
 }
 
+/* called when something has been plugged in or pulled out, before it is dealt with */
+__attribute__((weak)) void usb_h6_changed(void)
+{
+}
+
 static void delay_ms(uint32_t ms)
 {
     uint64_t end = now_us() + ms * 1000ULL;
@@ -864,6 +869,7 @@ void usb_h6_service_hubs(void)
             if (!(change & 1))
                 continue;
             control(d, 0x23, 1, 16, p, 0);          /* CLEAR_FEATURE(C_PORT_CONNECTION) */
+            usb_h6_changed();
             if (status & 1) {
                 kprintf("[USB] hub port %d, something plugged in\n", p);
                 hub_port_connected(d, p);
@@ -1849,11 +1855,12 @@ static void port_changed(int p)
             if (devices[slot].slot && devices[slot].root_port == p && devices[slot].depth == 0)
                 return;
         kprintf("[USB] root port %d, something plugged in\n", p);
+        usb_h6_changed();
         port_connected(p);
         return;
     }
     if (root_gone(p))                       /* an empty port reports changes too */
-        kprintf("[USB] root port %d, unplugged\n", p);
+        usb_h6_changed(), kprintf("[USB] root port %d, unplugged\n", p);
 }
 
 static void ehci_changed(int bus, int p)
@@ -1861,7 +1868,8 @@ static void ehci_changed(int bus, int p)
     int root = EHCI_ROOT + 16 * bus + p;
 
     if (!ehci_h6_port_connected(bus, p)) {
-        root_gone(root);
+        if (root_gone(root))
+            usb_h6_changed();
         return;
     }
     for (int slot = 1; slot <= SLOTS; slot++)
@@ -1871,6 +1879,7 @@ static void ehci_changed(int bus, int p)
                 return;
             root_gone(root);                /* it came out and went back in */
         }
+    usb_h6_changed();
     delay_ms(100);
     int speed = ehci_h6_port_reset(bus, p);
     if (speed)

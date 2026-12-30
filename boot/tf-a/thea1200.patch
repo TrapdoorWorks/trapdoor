@@ -1,5 +1,5 @@
 diff --git a/bl31/aarch64/bl31_entrypoint.S b/bl31/aarch64/bl31_entrypoint.S
-index d456427..a1f679f 100644
+index d4564270c..a1f679fe8 100644
 --- a/bl31/aarch64/bl31_entrypoint.S
 +++ b/bl31/aarch64/bl31_entrypoint.S
 @@ -131,6 +131,15 @@ endfunc bl31_entrypoint
@@ -36,7 +36,7 @@ index d456427..a1f679f 100644
  
  #if ENABLE_RUNTIME_INSTRUMENTATION
 diff --git a/bl31/bl31_main.c b/bl31/bl31_main.c
-index 0417051..c4df2ab 100644
+index 04170512a..c4df2ab69 100644
 --- a/bl31/bl31_main.c
 +++ b/bl31/bl31_main.c
 @@ -239,6 +239,7 @@ void __no_pauth bl31_main(u_register_t arg0, u_register_t arg1, u_register_t arg
@@ -56,7 +56,7 @@ index 0417051..c4df2ab 100644
  	/* Init registers that never change for the lifetime of the core. */
  	cm_manage_extensions_el3(core_pos);
 diff --git a/lib/psci/psci_common.c b/lib/psci/psci_common.c
-index 84457d6..5d55cb9 100644
+index 84457d6e9..5d55cb99c 100644
 --- a/lib/psci/psci_common.c
 +++ b/lib/psci/psci_common.c
 @@ -1012,15 +1012,18 @@ void psci_warmboot_entrypoint(unsigned int cpu_idx)
@@ -94,8 +94,22 @@ index 84457d6..5d55cb9 100644
  
  	psci_get_target_local_pwr_states(cpu_idx, end_pwrlvl, &state_info);
  
+diff --git a/plat/allwinner/common/allwinner-common.mk b/plat/allwinner/common/allwinner-common.mk
+index bc91c47ee..ef859c7d9 100644
+--- a/plat/allwinner/common/allwinner-common.mk
++++ b/plat/allwinner/common/allwinner-common.mk
+@@ -33,6 +33,9 @@ BL31_SOURCES		+=	drivers/allwinner/axp/common.c		\
+ 				${AW_PLAT}/common/sunxi_security.c	\
+ 				${AW_PLAT}/common/sunxi_topology.c
+ 
++BL31_SOURCES		+=	${AW_PLAT}/common/thea_stock.c ${AW_PLAT}/common/thea_leave.S \
++				${AW_PLAT}/common/thea_blink.S ${AW_PLAT}/common/thea_core.c
++
+ # By default, attempt to use SCPI to the ARISC management processor. If SCPI
+ # is not enabled or SCP firmware is not loaded, fall back to a simpler native
+ # implementation that does not support CPU or system suspend.
 diff --git a/plat/allwinner/common/sunxi_bl31_setup.c b/plat/allwinner/common/sunxi_bl31_setup.c
-index 263083b..502ecab 100644
+index 263083bb1..69740b0f1 100644
 --- a/plat/allwinner/common/sunxi_bl31_setup.c
 +++ b/plat/allwinner/common/sunxi_bl31_setup.c
 @@ -83,6 +83,7 @@ void bl31_early_platform_setup2(u_register_t arg0, u_register_t arg1,
@@ -116,7 +130,7 @@ index 263083b..502ecab 100644
  }
  
  void bl31_platform_setup(void)
-@@ -176,8 +179,11 @@ void bl31_platform_setup(void)
+@@ -176,13 +179,19 @@ void bl31_platform_setup(void)
  	if (soc_id == SUNXI_SOC_A64 || soc_id == SUNXI_SOC_H5)
  		mmio_write_32(SUNXI_CCU_BASE + 0x5c, 0x1);
  
@@ -129,8 +143,16 @@ index 263083b..502ecab 100644
  	INFO("BL31: Platform setup done\n");
  }
  
++void thea_blink_start(void);
++
+ void bl31_plat_runtime_setup(void)
+ {
++	thea_blink_start(); /* THEA_BLINK */
+ 	/* Change the DTB if the configuration requires so. */
+ 	sunxi_prepare_dtb(fdt);
+ }
 diff --git a/plat/allwinner/common/sunxi_common.c b/plat/allwinner/common/sunxi_common.c
-index 62f4fcb..fb63aa6 100644
+index 62f4fcbd9..fb63aa6ea 100644
 --- a/plat/allwinner/common/sunxi_common.c
 +++ b/plat/allwinner/common/sunxi_common.c
 @@ -21,7 +21,7 @@ static const mmap_region_t sunxi_mmap[MAX_STATIC_MMAP_REGIONS + 1] = {
@@ -143,10 +165,10 @@ index 62f4fcb..fb63aa6 100644
  	{},
  };
 diff --git a/plat/allwinner/common/sunxi_native_pm.c b/plat/allwinner/common/sunxi_native_pm.c
-index 28abd3c..a6b857e 100644
+index 28abd3c67..3e83a6fea 100644
 --- a/plat/allwinner/common/sunxi_native_pm.c
 +++ b/plat/allwinner/common/sunxi_native_pm.c
-@@ -12,6 +12,7 @@
+@@ -12,15 +12,24 @@
  #include <lib/psci/psci.h>
  
  #include <sunxi_mmap.h>
@@ -154,10 +176,15 @@ index 28abd3c..a6b857e 100644
  #include <sunxi_private.h>
  
  #define SUNXI_WDOG0_CTRL_REG		(SUNXI_R_WDOG_BASE + 0x0010)
-@@ -20,7 +21,11 @@
+ #define SUNXI_WDOG0_CFG_REG		(SUNXI_R_WDOG_BASE + 0x0014)
+ #define SUNXI_WDOG0_MODE_REG		(SUNXI_R_WDOG_BASE + 0x0018)
  
++void thea_blink_stop(void);
++
  static int sunxi_pwr_domain_on(u_register_t mpidr)
  {
++	if ((mpidr & 0xffff) == 3)
++		thea_blink_stop(); /* THEA_BLINK */
 +	INFO("CPU_ON mpidr %lx /* THEA_CPUON */\n", (unsigned long)mpidr);
 +	*(volatile unsigned int *)(uintptr_t)(0x117800 + 4 * (mpidr & 3)) = 0; /* THEA_MARK */
  	sunxi_cpu_on(mpidr);
@@ -166,7 +193,7 @@ index 28abd3c..a6b857e 100644
  
  	return PSCI_E_SUCCESS;
  }
-@@ -34,6 +39,7 @@ static void sunxi_pwr_domain_off(const psci_power_state_t *target_state)
+@@ -34,6 +43,7 @@ static void sunxi_pwr_domain_off(const psci_power_state_t *target_state)
  
  static void sunxi_pwr_domain_on_finish(const psci_power_state_t *target_state)
  {
@@ -175,7 +202,7 @@ index 28abd3c..a6b857e 100644
  	gicv2_cpuif_enable();
  }
 diff --git a/plat/allwinner/common/sunxi_security.c b/plat/allwinner/common/sunxi_security.c
-index 98b91c3..5e65f90 100644
+index 98b91c39f..5e65f90ce 100644
 --- a/plat/allwinner/common/sunxi_security.c
 +++ b/plat/allwinner/common/sunxi_security.c
 @@ -30,11 +30,14 @@ void sunxi_security_setup(void)
@@ -195,7 +222,7 @@ index 98b91c3..5e65f90 100644
 +	INFO("DMA sec skipped\n"); /* THEA_NODMA: 	mmio_write_32(SUNXI_DMA_BASE + DMA_SEC_REG, 0xffff);*/
  }
 diff --git a/plat/allwinner/sun50i_h6/sunxi_power.c b/plat/allwinner/sun50i_h6/sunxi_power.c
-index 1257076..69d3070 100644
+index 1257076df..69d3070be 100644
 --- a/plat/allwinner/sun50i_h6/sunxi_power.c
 +++ b/plat/allwinner/sun50i_h6/sunxi_power.c
 @@ -68,6 +68,7 @@ int sunxi_pmic_setup(uint16_t socid, const void *fdt)
@@ -206,12 +233,3 @@ index 1257076..69d3070 100644
  	if ((node < 0) || !fdt_node_is_enabled(fdt, node)) {
  		return -ENODEV;
  	}
-diff --git a/plat/allwinner/common/allwinner-common.mk b/plat/allwinner/common/allwinner-common.mk
---- a/plat/allwinner/common/allwinner-common.mk
-+++ b/plat/allwinner/common/allwinner-common.mk
-@@ -34,3 +34,5 @@ BL31_SOURCES		+=	drivers/allwinner/axp/common.c		\
- 				${AW_PLAT}/common/sunxi_security.c	\
- 				${AW_PLAT}/common/sunxi_topology.c
-+
-+BL31_SOURCES		+=	${AW_PLAT}/common/thea_stock.c ${AW_PLAT}/common/thea_leave.S
- 

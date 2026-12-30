@@ -44,9 +44,9 @@ static int read_one(const share_entry_t *root, const share_entry_t *dir, struct 
     if (n <= 0)
         return 0;
     text[n] = 0;
-    static char kernel[128], initrd[128];
+    static char kernel[128], initrd[128], dtb[128];
 
-    a->name[0] = a->args[0] = kernel[0] = initrd[0] = 0;
+    a->name[0] = a->args[0] = kernel[0] = initrd[0] = dtb[0] = 0;
     const char *line = text;
     if (!memcmp(line, "\xef\xbb\xbf", 3))           /* Notepad's mark */
         line += 3;
@@ -57,6 +57,7 @@ static int read_one(const share_entry_t *root, const share_entry_t *dir, struct 
         take(line, len, "name", a->name, sizeof a->name, 0);
         take(line, len, "kernel", kernel, sizeof kernel, 1);
         take(line, len, "initrd", initrd, sizeof initrd, 1);
+        take(line, len, "dtb", dtb, sizeof dtb, 1);
         take(line, len, "args", a->args, sizeof a->args, 0);
         line += len;
         while (*line == '\r' || *line == '\n')
@@ -64,6 +65,10 @@ static int read_one(const share_entry_t *root, const share_entry_t *dir, struct 
     }
     place(a->kernel, sizeof a->kernel, dir->name, kernel);
     place(a->initrd, sizeof a->initrd, dir->name, initrd);
+    place(a->dtb, sizeof a->dtb, dir->name, dtb);
+    /* a device tree that is named has to be there: the app would not start on ours */
+    if (a->dtb[0] && (share_lookup(root, a->dtb, &file) != 1 || file.directory))
+        return 0;
     return a->name[0] && a->kernel[0] && share_lookup(root, a->kernel, &file) == 1 && !file.directory;
 }
 
