@@ -164,6 +164,14 @@ static int sidecar(const char *ending, const char *data, unsigned length)
     return h6_stream_end(&j, why, sizeof why);
 }
 
+/* Ask the stick to store what it holds. Many refuse the command, having nothing to store: that is no failure, and the
+ * file is read back from the stick either way. */
+static void flush(void)
+{
+    if (usb_h6_disk_flush())
+        kprintf("backup: the stick does not take the flush command; going on\n");
+}
+
 /* ---- one page, as it should be written back ---- */
 
 static uint8_t got[VOTES][NAND_PAGE], plain[NAND_PAGE], spare[NAND_PAGE];
@@ -376,12 +384,17 @@ static void copy_step(void)
         return;
     }
     state = IDLE;               /* from here the writer's job ends itself */
+    char line[96];
+    put(number(put(number(put(line, "time: "), in_seconds(t_nand)), " s reading the NAND, "), in_seconds(t_write)),
+        " s saving to the stick");
+    kprintf("backup: %s\n", line);
     char part[128];
     put(put(part, path), ".part");
-    if (h6_stream_end(&job, why, sizeof why) || usb_h6_disk_flush()) {
-        fail("could not finish the file");
+    if (h6_stream_end(&job, why, sizeof why)) {
+        fail(why);
         return;
     }
+    flush();
     share_entry_t root;
     if (share_open(stick_read) || (share_root(&root), share_lookup(&root, part, &file) != 1) ||
         file.size != (uint64_t)blocks * BLOCK_RAW) {
@@ -392,10 +405,6 @@ static void copy_step(void)
     at = 0;
     shown = -1;
     state = CHECK;
-    char line[96];
-    put(number(put(number(put(line, "time: "), in_seconds(t_nand)), " s reading the NAND, "), in_seconds(t_write)),
-        " s saving to the stick");
-    kprintf("backup: %s\n", line);
 }
 
 static void finish(void)
@@ -424,11 +433,11 @@ static void finish(void)
     end = put(number(end, tally.bad), " bad blocks left out\n");
     end = put(hex(put(end, "NAND chip id: "), chip, 8), "\nmade by trapdoor, in the boot loader\n");
     kprintf("%s", text);
-    if (sidecar(".details", text, (unsigned)(end - text)) || sidecar(".unchecked", unchecked, unchecked_length) ||
-        usb_h6_disk_flush()) {
-        fail("could not write the notes beside the backup");
+    if (sidecar(".details", text, (unsigned)(end - text)) || sidecar(".unchecked", unchecked, unchecked_length)) {
+        fail(why);
         return;
     }
+    flush();
     char s[sizeof status];
     put(number(put(s, "done and checked, "), seconds() - began), " s");
     kprintf("backup: %d s in all\n", (int)(seconds() - began));
