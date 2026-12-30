@@ -38,7 +38,7 @@ jobs:
           mkdir -p kit/fel
           cp -r work/boot/out/stick/trapdoor kit/
           cp work/boot/out/u-boot-fel.bin work/boot/out/loader-fel.bin out/trapdoor.bin pc/start.cmd pc/uEnv.txt kit/fel/
-          cp LICENSE kit/
+          cp LICENSE pc/START-HERE.txt kit/
           (cd kit && find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS && cat SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:

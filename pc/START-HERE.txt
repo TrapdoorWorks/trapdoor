@@ -1,0 +1,130 @@
+TRAPDOOR: a boot menu for THE A1200
+
+trapdoor shows a menu on your TV. From it you start the machine's own system ("The A1200") or other apps from a USB
+stick, and you can back up and restore the machine. The machine's own system stays on it.
+
+It is early: it has been installed on very few machines. Installing needs the case open. Keep your backup.
+
+
+WHAT IS IN THIS DOWNLOAD
+
+  START-HERE.txt   this guide
+  trapdoor\        goes on the USB stick
+  fel\             stays on the PC: starts trapdoor over a USB cable
+
+Two programs are needed on the PC that are NOT in this download. Get trapdoor-1.3.0-pc.zip from
+https://github.com/TrapdoorWorks/trapdoor-linux/releases/tag/v1.3.0 and take from its "windows" folder:
+  sunxi-fel.exe              copy it into the fel\ folder here
+  Drivers\zadig-2.9.exe      the USB driver installer, used once
+
+
+YOU NEED
+
+  - a Windows PC and a USB A-to-A cable
+  - a USB stick with at least 700 MB free
+  - a TV or monitor on HDMI
+  - a keyboard, mouse or gamepad for the machine
+  - for the first start and the install: the machine's case open, to reach the FEL button
+
+
+1. MAKE THE USB STICK
+
+  1. Format it exFAT or FAT32 (formatting erases it).
+  2. Copy the trapdoor folder from this download to the top of the stick, so that the stick has
+     trapdoor\boot\ with these files in it: boot.txt, u-boot.bin, trapdoor.bin, loader-u-boot.bin, monitor.bin,
+     loader.sha256
+  3. Eject it in Windows ("Safely remove") before pulling it out.
+
+  A stick that was pulled out without ejecting is marked as needing a check. trapdoor still reads it
+  but will not write to it (no backup, no settings). To fix it, put it in the PC and run, with your drive letter:
+      chkdsk F: /f
+
+
+2. FEL: STARTING THE MACHINE FROM THE PC
+
+  FEL is a mode built into the machine's processor, in which it waits for a PC to send it a program. Starting this way
+  writes nothing to the machine, and it works whatever is on the machine.
+
+  Once on the PC: with the machine in FEL mode (below), run zadig-2.9.exe, pick the device with USB ID 1F3A EFE8 and
+  install WinUSB.
+
+  Each time:
+  1. Connect the TV. Put the stick in the machine. Leave any serial adapter off.
+  2. Unplug the machine.
+  3. Hold the FEL button (inside the case) and plug the USB cable into the PC, then connect USB-C power.
+     Let go of the button. Nothing shows on the screen yet.
+  4. On the PC, run fel\start.cmd. When it says "Started", look at the TV and press the machine's power button.
+
+  If it says it did not start, unplug everything and go through steps 2 to 4 again.
+  To get the machine back as it was, unplug its power.
+
+
+3. BACK UP (do this first)
+
+  Start over FEL, then: Tools, Backup. Wait until it says it has finished and checked the file.
+  Then take the stick to the PC and COPY everything in its trapdoor folder that starts with "backup-" somewhere safe.
+  A backup is your machine's own software and licences: do not share it. It is your way back.
+
+
+4. INSTALL
+
+  Needs: a backup on the stick (step 3) and the trapdoor\boot\ files (step 1).
+  Start over FEL, then: Tools, Install. It checks the backup and says what it will write. To go ahead, keep Enter (or
+  the button) held down for 3 seconds. Do not unplug until it says it is done.
+
+  Then unplug, put the case back once you have seen it start, and plug in:
+    - with the stick in: press the power button for the trapdoor menu
+    - with no stick: press the power button and the machine's own system starts, as before
+
+  The yellow floppy light on means it is waiting for the power button.
+
+
+USING THE MENU
+
+  Up and down to move, Enter or a button to choose. The power button turns the menu off and on again.
+
+  The first screen lists what can be started, with Settings and Tools below.
+
+  Settings (kept on the stick, in trapdoor\config\prefs.txt):
+    Default app              started by itself after a countdown; any key stops it
+    After                    how long the countdown is
+    Remember last            highlight what you started last time
+    Power on after restore   when power comes back, go on without the power button (not yet confirmed on a machine)
+
+  Tools:
+    Backup            saves the whole machine to the stick
+    Restore           writes a backup back. It first shows what differs; hold for 3 seconds to write
+    Export            copies your Kickstarts, disks and built-in games to TheA1200Export on the stick.
+                      They are licensed to you: do not share them
+    Install           as in step 4
+    Remove trapdoor   puts the machine's own boot loader back
+
+
+ADDING APPS
+
+  Each app has its own folder on the stick, with a small text file in it:
+
+      trapdoor\apps\BareMetalAmiga\app.txt
+      trapdoor\apps\BareMetalAmiga\bin\Emu68.img
+
+  app.txt for BareMetal1200 (the Amiga straight on the hardware):
+
+      name=Bare Metal A1200
+      kernel=bin/Emu68.img
+
+  Emu68.img comes from https://github.com/TrapdoorWorks/BareMetal1200. What its instructions put in a "baremetal"
+  folder (configurations, floppies, hard drives, your Kickstart) goes in the app's folder instead. No Kickstart ROMs
+  are included: you supply your own.
+
+  name and kernel are required. The app appears on the first screen under its name.
+
+
+IF SOMETHING GOES WRONG
+
+  - The machine will not start after installing: start over FEL (step 2), then Tools, Remove trapdoor.
+  - The menu does not come with the stick in: try another USB socket.
+  - A firmware update from the maker may remove trapdoor. The machine then starts as before; install again.
+  - If you started the machine's own system from a PC-started trapdoor, shutting it down hangs: unplug the power.
+  - Nothing else helps: start over FEL and use Tools, Restore with your backup.
+
+This program comes with no warranty. Source and licence (GPL-2.0): https://github.com/TrapdoorWorks/trapdoor

@@ -44,6 +44,8 @@ Once installed, the machine starts from the files on the stick. With no stick, t
 `.github/workflows/build.yml` does the first two on GitHub, runs the tests that need no stock dump, and keeps the
 results with the run.
 
+The owner's guide is [pc/START-HERE.txt](pc/START-HERE.txt); the build packs it with the files.
+
 A start folder for Windows is `pc/start.cmd` and `pc/uEnv.txt` with `trapdoor.bin`, `u-boot-fel.bin` and `sunxi-fel.exe`.
 
 ## Debugging
