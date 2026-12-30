@@ -95,15 +95,26 @@ static int have_screen;
 #define RTC_SEEN    0x0700011cUL    /* a general register of the RTC: it lasts over a restart, not without power */
 #define SEEN        0x4e455254      /* "TREN" */
 
-/* has the power been off since trapdoor last ran? */
+/* what an app leaves in the same register before it restarts the machine (BareMetal1200 and trapdoor-linux) */
+#define NOTE_OFF    0x54484f46      /* shut down */
+#define NOTE_EXIT   0x54484541      /* exit to the menu, or restart */
+#define NOTE_AMIGA  0x5448454d      /* restart */
+
+/* has the power been off since trapdoor last ran, and did an app send us back here? */
 static void power_check(void)
 {
-    int back = rd32le(RTC_SEEN) != SEEN;
+    uint32_t mark = rd32le(RTC_SEEN);
+    int exited = mark == NOTE_EXIT || mark == NOTE_AMIGA;
+    int back = mark != SEEN && mark != NOTE_OFF && !exited;     /* the register is empty after the power was off */
 
     wr32le(RTC_SEEN, SEEN);
     kprintf("power: %s\n", back ? "has just come back" : "has stayed on since the last start");
     if (back)
         menu_power_back();
+    if (exited) {
+        kprintf("power: an app has exited\n");
+        menu_return();
+    }
 }
 
 /* a press of the power button switches the menu on or off, and the power light with it */

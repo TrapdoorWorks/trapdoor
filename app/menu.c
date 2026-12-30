@@ -531,6 +531,13 @@ void menu_power_back(void)
     power_back = 1;
 }
 
+void menu_return(void)
+{
+    if (!on)
+        menu_power();
+    stopped_counting = 1;       /* or the default app would start again by itself */
+}
+
 void menu_prefs(const struct prefs *p, int stick)
 {
     have_stick = stick;

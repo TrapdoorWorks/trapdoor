@@ -24,6 +24,8 @@ Asked for by the user. With `poweron=yes`, applying power acts as a press of the
 `autostart` applies as usual (without it the menu waits).
 
 Power coming back is told from a restart by a mark in an RTC general register (0x0700011c), which lasts over a restart.
+Apps write their own notes there when they shut down or restart, and trapdoor takes those for "has stayed on" too. After
+an exit or a restart from an app the menu is up at once, and nothing starts by itself.
 To check on the machine:
 
 - **After a shutdown from THE A1200** the log must say `power: has stayed on`, or the machine would start again at once.

@@ -23,6 +23,8 @@ struct prefs;
 void menu_prefs(const struct prefs *p, int stick);
 /* power has just come back (not a restart): go on by itself if the settings say so */
 void menu_power_back(void);
+/* an app has exited or restarted the machine: the menu is up at once, and nothing starts by itself */
+void menu_return(void);
 /* once, the app (its place in menu_apps()'s list) that was chosen to start, else -1 */
 int menu_launch(void);
 const struct prefs *menu_prefs_to_save(void);        /* once after a change, else NULL */
