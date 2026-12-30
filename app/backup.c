@@ -10,6 +10,7 @@
 #include "backup.h"
 #include "backup_int.h"
 #include "nand.h"
+#include "restore.h"
 #include "sha256.h"
 #include "perf_h6.h"
 #include "share_h6.h"
@@ -558,6 +559,14 @@ int backup_chip_marked(uint32_t block)
     return marked(block);
 }
 
+void backup_show(const char *text, int log)
+{
+    put(status, text);
+    changed = 1;
+    if (log)
+        kprintf("restore: %s\n", status);
+}
+
 void backup_hex(char *to, const uint8_t *p, int n)
 {
     hex(to, p, n);
@@ -570,7 +579,7 @@ static void stop(void);
 
 void backup_list(void)
 {
-    if (state == IDLE)
+    if (state == IDLE && !restore_running())
         want_list = 1;
 }
 
@@ -605,7 +614,7 @@ static void start(void)
     const char *not;
     uint32_t sectors = usb_h6_disk_sectors();
 
-    if (state != IDLE)
+    if (state != IDLE || restore_running())
         return;
     shown = -1;
     if (!sectors) {
@@ -750,6 +759,7 @@ static void check_step(void)
 
 void backup_stop(void)
 {
+    restore_stop();
     want_stop = 1;
 }
 
@@ -802,7 +812,7 @@ int backup_comparing(void)
 
 int backup_running(void)
 {
-    return state != IDLE || want_start || want_compare >= 0;
+    return state != IDLE || want_start || want_compare >= 0 || restore_running();
 }
 
 const char *backup_status(void)

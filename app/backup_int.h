@@ -10,4 +10,5 @@ int backup_file_block(uint32_t block, uint8_t *out);            /* one raw block
 int backup_chip_page(uint32_t block, unsigned p, uint8_t *out); /* one page of the chip, repaired: 0, or -1 */
 int backup_chip_marked(uint32_t block);                         /* it carries a bad mark */
 void backup_hex(char *to, const uint8_t *p, int n);
+void backup_show(const char *text, int log);                    /* the status the menu shows */
 #endif

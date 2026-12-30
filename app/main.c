@@ -161,6 +161,7 @@ static void serve(void)
 #endif
     while ((c = menu_typed()) >= 0)
         monitor_char(c);
+    menu_tick();
     backup_step();
     restore_step();
     if (backup_changed() | (have_screen && menu_changed()))

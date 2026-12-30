@@ -6,7 +6,8 @@
  * places in several copies; boot0 is written last, and not at all if anything else failed.
  *
  * Unlike that installer it does not erase the chip first: only blocks that differ from what belongs there are erased
- * and written. Built only with NAND_WRITE, which the kit's build does not have: it has only met QEMU's pretend NAND.
+ * and written. From the menu it is two goes: a preview, which checks the whole file and finds what differs, and then,
+ * after a button is held, the writing of those blocks, each checked against what the preview saw.
  */
 #include "restore.h"
 #ifdef NAND_WRITE
@@ -31,7 +32,11 @@
 enum { EMPTY, ZEROS, DATA };
 
 static enum { IDLE, CHECK, APPLY } state;
-static int asked = -1, writing;
+static int asked = -1, writing, confirmed;
+static int planned = -1;                /* blocks to write, from a preview that finished */
+static uint8_t need[BLOCKS_MOST];       /* which ones */
+static uint32_t seen[BLOCKS_MOST];      /* and what was to go there, summed: the stick may be another by then */
+static uint32_t done_blocks;
 static uint32_t at, blocks, changed_blocks, moved, failed, marks;
 static uint16_t source[BLOCKS_MOST];    /* which block of the file belongs on each block of the chip */
 static uint8_t has[BLOCKS_MOST], bad[BLOCKS_MOST], spare[BLOCKS_MOST / 2];
@@ -41,10 +46,59 @@ static char wanted_sum[65];
 static sha256_t sha;
 static int ours;
 
+static char *put(char *to, const char *s)
+{
+    while (*s)
+        *to++ = *s++;
+    *to = 0;
+    return to;
+}
+
+static char *number(char *to, uint32_t v)
+{
+    char r[12];
+    int n = 0;
+    do
+        r[n++] = (char)('0' + v % 10);
+    while (v /= 10);
+    while (n)
+        *to++ = r[--n];
+    *to = 0;
+    return to;
+}
+
+/* One bar for all there is to wait for: reading the file is a fifth of a preview, comparing it the rest. The words say
+ * which it is, and every tenth goes to the log. */
+#define CHECK_SHARE     20
+static int percent = -1;                /* -1 before the first word */
+
+static void progress(const char *what, uint32_t now)
+{
+    char s[64];
+
+    if ((int)now == percent)
+        return;
+    percent = (int)now;
+    put(number(put(put(s, what), ", "), now), "%");
+    backup_show(s, now % 10 == 0);
+}
+
 static void stop(const char *why)
 {
+    char s[96];
+
     state = IDLE;
-    kprintf("restore: FAILED: %s\n", why);
+    planned = -1;
+    put(put(s, "FAILED: "), why);
+    backup_show(s, 1);
+}
+
+static uint32_t sum_of(const uint8_t *p)
+{
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < BLOCK_RAW; i++)
+        h = (h ^ p[i]) * 16777619u;
+    return h;
 }
 
 static int kind(const uint8_t *p)
@@ -93,6 +147,7 @@ static void check_step(void)
     if (at >= FIXED && (at & 1) && spare[at / 2] == 2 && k != EMPTY)
         spare[at / 2] = 0;
     at++;
+    progress("checking the file", at * CHECK_SHARE / blocks);
 }
 
 /* where everything goes on this chip: NULL, or why this backup cannot be restored here */
@@ -182,6 +237,7 @@ static void checked(void)
     kprintf("restore: the backup is whole and fits this machine, %d bad blocks\n", (int)marks);
     state = APPLY;
     at = 0;
+    memset(need, 0, sizeof need);
 }
 
 /* the order of writing: everything from block 8 up, then 7 down to 0, so that boot0 is last */
@@ -233,19 +289,58 @@ static int write_block(uint32_t b)
     return -1;
 }
 
+/* what belongs on block b, into want: 1, or 0 if the file cannot be read */
+static int meant(uint32_t b)
+{
+    if (source[b] == NONE) {
+        memset(want, 0xff, BLOCK_RAW);
+        return 1;
+    }
+    return backup_file_block(source[b], want);
+}
+
+static void finished(void)
+{
+    char s[96];
+
+    state = IDLE;
+    if (failed) {
+        planned = -1;
+        put(number(put(s, "FAILED: "), failed), " blocks not written. do not unplug: try again");
+    } else if (writing) {
+        planned = -1;
+        put(number(put(s, "restored "), changed_blocks), " blocks. take the stick out, then unplug");
+        kprintf("restore: done: %d blocks written and read back, %d pairs moved\n", (int)changed_blocks, (int)moved);
+    } else {
+        planned = (int)changed_blocks;
+        if (changed_blocks)
+            put(number(s, changed_blocks), " blocks differ. nothing written yet");
+        else
+            put(s, "the machine matches this backup: nothing to restore");
+    }
+    backup_show(s, 1);
+}
+
+/* one block: the preview notes it, the writing writes it */
 static void apply_step(void)
 {
+    /* writing: straight to the next block the preview marked, not a step for each of the thousands between */
+    if (confirmed)
+        while (at + 1 < blocks && !need[block_of(at)])
+            at++;
     uint32_t b = block_of(at);
 
     if (b < 8 && failed) {
-        stop("some blocks could not be written: boot0 was left as it was");
+        finished();
         return;
     }
-    if (!bad[b]) {
-        if (source[b] == NONE)
-            memset(want, 0xff, BLOCK_RAW);
-        else if (!backup_file_block(source[b], want)) {
+    if (!bad[b] && (!confirmed || need[b])) {
+        if (!meant(b)) {
             stop("cannot read the backup");
+            return;
+        }
+        if (confirmed && sum_of(want) != seen[b]) {
+            stop("the file on the stick is not what was checked");
             return;
         }
         int same = 1;
@@ -253,34 +348,83 @@ static void apply_step(void)
             same = !backup_chip_page(b, p, got) && !memcmp(got, want + p * NAND_PAGE, NAND_PAGE);
         if (!same) {
             changed_blocks++;
-            if (!writing)
+            if (!writing) {
+                need[b] = 1;
+                seen[b] = sum_of(want);
                 kprintf("restore: block %d would be written\n", (int)b);
-            /* asked again just before: erasing a marked block loses its mark for good */
-            if (writing && (backup_chip_marked(b) || write_block(b))) {
+            } else if (backup_chip_marked(b) || write_block(b)) {
+                /* marked: asked again just before, as erasing a marked block loses its mark for good */
                 failed++;
                 kprintf("restore: block %d does not take the data\n", (int)b);
-            } else if (writing) {
+            } else {
                 kprintf("restore: block %d written\n", (int)b);
             }
         }
+        if (confirmed)
+            done_blocks++;
     }
-    if (++at < blocks)
-        return;
-    state = IDLE;
-    if (failed)
-        kprintf("restore: FAILED: %d blocks could not be written\n", (int)failed);
-    else if (writing)
-        kprintf("restore: done: %d blocks written and read back, %d pairs moved\n", (int)changed_blocks, (int)moved);
+    if (confirmed)
+        progress("restoring", done_blocks * 100 / (uint32_t)planned);
     else
-        kprintf("restore: %d blocks would be written; nothing was\n", (int)changed_blocks);
+        progress(writing ? "restoring" : "comparing with this machine",
+                 CHECK_SHARE + (at + 1) * (100 - CHECK_SHARE) / blocks);
+    if (++at == blocks)
+        finished();
 }
 
 void restore_request(int i, int write)
 {
-    if (state == IDLE && !backup_running()) {
+    if (state == IDLE && asked < 0 && !backup_running()) {
         asked = i;
         writing = write;
+        confirmed = 0;
+        planned = -1;
+        backup_show("starting", 0);
     }
+}
+
+void restore_confirm(void)
+{
+    if (state == IDLE && asked < 0 && planned > 0) {
+        writing = confirmed = 1;
+        at = changed_blocks = failed = done_blocks = 0;
+        percent = 0;
+        state = APPLY;
+        backup_show("restoring 0%", 1);
+    }
+}
+
+void restore_stop(void)
+{
+    if (!writing && (state != IDLE || asked >= 0)) {
+        state = IDLE;
+        asked = -1;
+        planned = -1;
+        backup_show("stopped: nothing was written", 1);
+    }
+}
+
+void restore_forget(void)
+{
+    if (state == IDLE)
+        planned = -1;
+}
+
+int restore_running(void)
+{
+    if (state == IDLE && asked < 0)
+        return 0;
+    return writing ? 2 : 1;
+}
+
+int restore_percent(void)
+{
+    return percent < 0 ? 0 : percent;
+}
+
+int restore_planned(void)
+{
+    return state == IDLE && asked < 0 ? planned : -1;
 }
 
 void restore_step(void)
@@ -298,6 +442,7 @@ void restore_step(void)
         }
         blocks = nand_blocks();
         at = changed_blocks = moved = failed = marks = 0;
+        percent = -1;
         ours = 0;
         memset(spare, 0, sizeof spare);
         sha256_start(&sha);
@@ -320,7 +465,34 @@ void restore_request(int i, int write)
     (void)write;
 }
 
+void restore_confirm(void)
+{
+}
+
 void restore_step(void)
 {
+}
+
+void restore_stop(void)
+{
+}
+
+void restore_forget(void)
+{
+}
+
+int restore_running(void)
+{
+    return 0;
+}
+
+int restore_planned(void)
+{
+    return -1;
+}
+
+int restore_percent(void)
+{
+    return 0;
 }
 #endif

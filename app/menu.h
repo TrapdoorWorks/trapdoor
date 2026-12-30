@@ -16,5 +16,6 @@ int menu_typed(void);
 /* the program has crashed: show the console, under this heading */
 void menu_crashed(const char *what);
 int menu_changed(void);
+void menu_tick(void);       /* call often: it times the button held before a restore writes */
 void menu_draw(void);
 #endif

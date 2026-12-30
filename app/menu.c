@@ -7,6 +7,7 @@
 #include "console.h"
 #include "menu.h"
 #include "pad_h6.h"
+#include "restore.h"
 #include "scene.h"
 #include "screen.h"
 #include "support.h"
@@ -29,7 +30,7 @@
 /* two pages: what to start, and behind "Setup" the jobs on the machine. None of either is built yet, the console
  * apart */
 static const char *const boot_items[] = {
-    "Stock system",
+    "NAND: The A1200",
     "Trapdoor",
     "Setup",
 };
@@ -44,7 +45,19 @@ static const char *const setup_items[] = {
 #define COUNT(a)    ((int)(sizeof a / sizeof *a))
 
 static const char *restore_items[BACKUPS_MOST + 1];    /* the backups on the stick, and "Back" */
-static int restoring;               /* the page with them is up */
+static int restoring;               /* 1: the page with them is up; 2: asking whether to write */
+static const char *const confirm_items[] = { "Restore: hold 3 sec", "Back" };
+#define HOLD_SECONDS    3
+static uint64_t holding;            /* counter value when the button on "Restore" went down, 0 when it is not */
+static int key_held, button_held, fire_held;    /* Return or space; the mouse's left button; the gamepad's fire */
+static int hold_shown;
+
+static uint64_t counter(uint64_t *hz)
+{
+    uint64_t now;
+    __asm__ volatile("mrs %0, CNTPCT_EL0; mrs %1, CNTFRQ_EL0" : "=r"(now), "=r"(*hz));
+    return now;
+}
 
 static int setup;                   /* the second page is up */
 static const char *const *items = boot_items;
@@ -137,6 +150,8 @@ static void restore_fill(void)
 
 static void restore_page(int up)
 {
+    holding = 0;
+    restore_forget();                   /* a preview is asked about once; nothing while it is being written */
     restoring = up;
     answer = "";
     changed = 1;
@@ -152,15 +167,24 @@ static void restore_page(int up)
 
 static void choose(void)
 {
+    if (restoring == 2) {
+        uint64_t hz;
+        if (at == 1)
+            restore_page(1);
+        else
+            holding = counter(&hz);             /* menu_tick() sees whether it stays down */
+        changed = 1;
+        return;
+    }
     if (restoring) {
         if (at == count - 1)
             restore_page(0);
         else
-            backup_compare(at);
+            restore_request(at, 0);             /* a preview: what differs */
         changed = 1;
         return;
     }
-    if (setup && at == 3) {                     /* Restore a backup: so far, compare one */
+    if (setup && at == 3) {                     /* Restore a backup */
         restore_page(1);
         return;
     }
@@ -185,8 +209,38 @@ static void choose(void)
     changed = 1;
 }
 
+void menu_tick(void)
+{
+    if (restoring == 1 && restore_planned() > 0) {      /* the preview found something: ask */
+        restoring = 2;
+        items = confirm_items;
+        count = 2;
+        at = 0;                                         /* on "Restore": it still takes the long hold */
+        holding = 0;
+        changed = 1;
+    }
+    if (!holding)
+        return;
+    uint64_t hz, held_for = counter(&hz) - holding;
+    if (!on || console || restoring != 2 || at != 0 || !(key_held || button_held || fire_held)) {
+        holding = 0;
+        answer = "too short: keep it held down";
+        changed = 1;
+    } else if (held_for >= HOLD_SECONDS * hz) {
+        holding = 0;
+        restore_confirm();
+        restore_page(1);                                /* the list, which shows how it goes and how it ended */
+    } else if ((int)(held_for * 8 / hz) != hold_shown) {
+        hold_shown = (int)(held_for * 8 / hz);
+        changed = 1;
+    }
+}
+
 void menu_key(const uint8_t report[8])
 {
+    key_held = 0;
+    for (int i = 2; i < 8; i++)
+        key_held |= report[i] == 0x28 || report[i] == 0x58 || report[i] == 0x2c;
     for (int i = 2; i < 8; i++) {
         uint8_t k = report[i];
         int down = 0;
@@ -232,6 +286,7 @@ static int row_at(int x, int y)
 
 void menu_mouse(int buttons, int dx, int dy)
 {
+    button_held = buttons & 1;
     if (console || !on || backup_running()) {
         held = buttons & 1;
         return;
@@ -254,6 +309,7 @@ void menu_pad(int pad, uint16_t state)
     (void)pad;
     uint16_t pressed = state & ~pad_was;
     pad_was = state;
+    fire_held = (state & (PAD_FIRE | PAD_PLAY)) != 0;
     if (console || !on || backup_running())
         return;
     if (pressed & PAD_UP)
@@ -321,7 +377,7 @@ static void note_line(const char *text, int y, uint32_t colour)
 
 void menu_draw(void)
 {
-    if (restoring)
+    if (restoring == 1)
         restore_fill();
     if (!on) {
         screen_fill(0, 0, SCREEN_W, SCREEN_H, 0);
@@ -336,12 +392,19 @@ void menu_draw(void)
     }
     scene_draw();
     scene_line("TRAPDOOR", 14, 4, 0, 1);
-    scene_line(restoring ? "compare a backup" : setup ? "setup" : "start which system?", 46, 1, FAINT, 0);
+    scene_line(restoring ? "restore a backup" : setup ? "setup" : "start which system?", 46, 1, FAINT, 0);
     if (backup_running()) {
-        scene_line(backup_comparing() ? "COMPARING A BACKUP" : "BACKING UP THIS MACHINE", 100, 2, TEXT, 0);
+        int r = restore_running();
+        scene_line(r == 2 ? "RESTORING" : r ? "PREPARING TO RESTORE" : backup_comparing() ? "COMPARING A BACKUP" :
+                   "BACKING UP THIS MACHINE", 100, 2, TEXT, 0);
         note_line(backup_status(), 140, PICKED);
-        scene_line("leave the stick and power in", 190, 2, FAINT, 0);
-        scene_line("esc to stop", 243, 2, FAINT, 0);
+        if (r) {                                                /* one bar, under the words */
+            screen_fill(LEFT + 20, MONITOR_Y + 158, WIDE - 40, 14, FAINT);
+            screen_fill(LEFT + 20, MONITOR_Y + 158, (WIDE - 40) * restore_percent() / 100, 14, PICKED);
+        }
+        scene_line(r == 2 ? "DO NOT UNPLUG ANYTHING" : "leave the stick and power in", 190, 2, r == 2 ? PICKED : FAINT, 0);
+        if (r != 2)
+            scene_line("esc to stop", 243, 2, FAINT, 0);
         screen_show(-1, -1);
         changed = 0;
         return;
@@ -353,7 +416,12 @@ void menu_draw(void)
     }
     const char *note = *answer ? answer : setup && *backup_status() ? backup_status() : status;
     note_line(note, 220, note != status ? PICKED : FAINT);
-    scene_line("up and down, then press", 243, 2, FAINT, 0);
+    if (holding) {                                              /* how long still to hold */
+        uint64_t hz, held_for = counter(&hz) - holding;
+        int width = (int)((uint64_t)WIDE * held_for / (HOLD_SECONDS * hz));
+        screen_fill(LEFT, TOP + 3 * ROW, width > WIDE ? WIDE : width, 12, PICKED);
+    }
+    scene_line(restoring == 2 && at == 0 ? "keep it held down" : "up and down, then press", 243, 2, FAINT, 0);
     screen_show(px, py);
     changed = 0;
 }
