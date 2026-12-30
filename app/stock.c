@@ -13,6 +13,7 @@
 #include "stock_items.h"
 #include "thea_nand.h"
 #include "usb_h6.h"
+#include "files.h"
 
 #define PACKAGE     0x4e000000UL    /* what is read: ordinary memory nobody else uses */
 #define BOOT0       0x4e200000UL
@@ -26,17 +27,38 @@
 extern const uint8_t stock_stub[], stock_stub_end[];
 void machine_as_found(void);        /* main.c */
 
-static int wanted;
+static int wanted, checking;
 
 void stock_request(void)
 {
     wanted = 1;
 }
 
+int stock_checking(void)
+{
+    return checking;
+}
+
+/* while the menu waits on the check: the keyboard, the button and the screen, between pages */
+static void breathe(void)
+{
+    static uint64_t last;
+    uint64_t now, hz;
+
+    if (!checking)
+        return;
+    __asm__ volatile("mrs %0, CNTPCT_EL0; mrs %1, CNTFRQ_EL0" : "=r"(now), "=r"(hz));
+    if (now - last >= hz / 100) {
+        last = now;
+        app_pump();
+    }
+}
+
 static int read_page(uint32_t row, uint8_t *data)
 {
     static uint8_t raw[NAND_PAGE] __attribute__((aligned(8))), plain[NAND_PAGE] __attribute__((aligned(8)));
 
+    breathe();
     if (nand_read(row, raw))
         return -1;
     /* boot0's pages carry no parity: the decode "fails" and leaves them descrambled, and boot0's own sum judges them */
@@ -48,6 +70,7 @@ static int read_page(uint32_t row, uint8_t *data)
 static int read_raw(void *ctx, uint32_t row, uint8_t *raw)
 {
     (void)ctx;
+    breathe();
     return nand_read(row, raw);
 }
 
@@ -141,8 +164,10 @@ static const char *look(struct stock_items *s)
 int stock_available(void)
 {
     struct stock_items s;
-    const char *why = look(&s);
 
+    checking = 1;
+    const char *why = look(&s);
+    checking = 0;
     if (why)
         kprintf("stock: not offered: %s\n", why);
     else
@@ -163,10 +188,10 @@ void stock_step(void)
         return;
     }
 #ifdef QEMU
-    fail("stock cannot be started here");
+    fail("THE A1200 cannot be started here");
 #else
     if (smc(SMC_PROBE) != SMC_HERE) {
-        fail("this boot loader cannot start stock: it is an old one");
+        fail("this boot loader is too old to start THE A1200");
         return;
     }
     kprintf("stock: handing the machine over\n");

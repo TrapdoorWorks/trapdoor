@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  *
- * A few commands, typed on the serial port or in the menu's console. Numbers are hexadecimal.
+ * A few commands, typed on the serial port. Numbers are hexadecimal.
  */
 #include "backup.h"
 #include "restore.h"

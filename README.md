@@ -2,9 +2,10 @@
 
 A new installer and boot choice for THE A1200, with no Linux underneath. See [docs/design.md](docs/design.md).
 
-**Phase 2 of 6:** a menu on the TV, started over FEL, with one job done: **Setup, Back up this machine** saves the whole
-NAND to the USB stick, checks the file against what it read, and leaves the same files as trapdoor-linux's installer
-does. The NAND is only read. The other entries do nothing yet.
+**In progress:** a menu on the TV, started over FEL. It starts the stock system, and under **Tools**: **Backup**
+saves the whole NAND to the USB stick and checks the file against what it read; **Restore** writes back the blocks that
+differ; **Export** copies the owner's Kickstarts, disk images and built-in games, and stock's kernel and ramdisk, to
+`TheA1200Export` on the stick. They are licensed to the owner: do not share them. **Install** is not built yet.
 
 | Folder | |
 |---|---|
@@ -27,7 +28,6 @@ A start folder for Windows is `pc/start.cmd` and `pc/uEnv.txt` with `trapdoor.bi
 
 ## Debugging
 
-`tools/serial.ps1` shows the serial port and sends what you type. The same commands can be typed into
-the menu's **Console**, with the replies on the TV and on the serial port. `help` lists them: read
+`tools/serial.ps1` shows the serial port and sends what you type. `help` there lists the commands: read
 and write memory, check the stick, or crash on purpose. A crash prints every register and the way there;
 `tools/where.sh 4500241c ...` turns those addresses into source lines.

@@ -18,6 +18,6 @@ int nand_program(uint32_t row, const uint8_t *raw);
 /* how many blocks there are */
 uint32_t nand_blocks(void);
 
-/* The console's "nand" command: what is "id", "page" or "sum"; reads only. */
+/* The serial "nand" command: what is "id", "page" or "sum"; reads only. */
 void nand_command(const char *what, int has_first, uint64_t first, int has_count, uint64_t count);
 #endif

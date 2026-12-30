@@ -103,16 +103,16 @@ static const char *stock_package(const uint8_t *package, struct stock_items *out
     out->soc_cfg = item(package, "soc-cfg", &out->soc_cfg_size);
     out->scp = item(package, "scp", &out->scp_size);
     if (!out->uboot || !out->monitor || !out->dtb || !out->soc_cfg || !out->scp)
-        return "the boot package is not stock's";
+        return "the boot package is not THE A1200's";
 
     /* the offsets of stock 1.0.5 (stock-fel/prepare.py) */
     const uint8_t *u = out->uboot, *m = out->monitor;
     if (uboot_size != STOCK_UBOOT_SIZE || word(u + 0x9010) != 0xe92d4038u || word(u + 0x7b34) != 0xe92d4008u
         || monitor_size != STOCK_MONITOR_SIZE || word(m + 0x7ec) != 0xb9000002u)
-        return "this is not the stock system it knows (1.0.5)";
+        return "only THE A1200 version 1.0.5 can be started";
     if (out->scp_size <= STOCK_SCP_SRAM || out->scp_size > STOCK_SCP_SRAM + STOCK_SCP_DRAM
         || out->dtb_size > 0x100000 || out->soc_cfg_size > 0x100000)
-        return "the boot package is not stock's";
+        return "the boot package is not THE A1200's";
     return 0;
 }
 
@@ -150,9 +150,15 @@ const char *stock_items_read(stock_page_fn read, uint8_t *package, uint8_t *boot
     return 0;
 }
 
+static struct thea_ftl ftl;
+
+struct thea_ftl *stock_system_ftl(void)
+{
+    return &ftl;
+}
+
 const char *stock_system_check(thea_read_raw_fn read)
 {
-    static struct thea_ftl ftl;
     static int opened;
     uint8_t magic[8];
 
@@ -163,6 +169,6 @@ const char *stock_system_check(thea_read_raw_fn read)
     }
     const struct thea_part *boot = thea_ftl_find_part(&ftl, "boot"), *root = thea_ftl_find_part(&ftl, "rootfs");
     if (!boot || !root || thea_ftl_read(&ftl, boot->offset, magic, 8) || memcmp(magic, "ANDROID!", 8))
-        return "no stock system on the NAND";
+        return "THE A1200 is not on the NAND";
     return 0;
 }

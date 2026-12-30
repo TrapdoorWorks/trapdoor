@@ -11,13 +11,11 @@ void menu_status(const char *text);
 /* The menu starts switched off: a dark picture, and nothing typed or clicked counts. The power button switches it */
 void menu_power(void);
 int menu_on(void);
-/* a character typed into the console, or -1 */
-int menu_typed(void);
-/* the program has crashed: show the console, under this heading */
+/* the program has crashed: show what was printed, under this heading */
 void menu_crashed(const char *what);
 int menu_changed(void);
 void menu_tick(void);       /* call often: it times the button held before a restore writes */
 void menu_answer(const char *text);      /* a line under the list */
-void menu_no_stock(void);                /* there is no stock system to offer */
+void menu_stock_found(void);             /* there is a stock system to offer */
 void menu_draw(void);
 #endif

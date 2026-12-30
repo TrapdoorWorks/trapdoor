@@ -11,6 +11,7 @@
 #include "menu.h"
 #include "mmu.h"
 #include "monitor.h"
+#include "files.h"
 #include "screen.h"
 #include "support.h"
 #include "system.h"
@@ -137,13 +138,13 @@ static void hdmi_signal(void)
     kprintf("HDMI %s\n", sending ? "on" : "off");
 }
 
-/* the lights follow the menu, which the console's "power" command and a crash switch too: power when on, floppy
+/* the lights follow the menu, which the serial "power" command and a crash switch too: power when on, floppy
  * when off */
 static void power_light(void)
 {
     uint32_t v = rd32le(PL_DATA), want = (v & ~(PL_POWER | PL_FLOPPY | PL_HDD)) | (menu_on() ? PL_POWER : PL_FLOPPY);
     static uint32_t beat;
-    if (backup_running() && (++beat & 1))       /* one flicker a step: still alive */
+    if ((backup_running() || files_running()) && (++beat & 1))       /* one flicker a step: still alive */
         want |= PL_HDD;
     if (v != want)
         wr32le(PL_DATA, want);
@@ -153,27 +154,39 @@ static void power_light(void)
 /* the monitor's input from both places, and the screen kept up to date */
 static void serve(void)
 {
-    int c;
+    int checking = stock_checking();            /* the NAND is in use: nothing else may start on it */
 
-    monitor_poll();
+    if (!checking)
+        monitor_poll();
 #ifndef QEMU
     button_poll();
     power_light();
 #endif
-    while ((c = menu_typed()) >= 0)
-        monitor_char(c);
     menu_tick();
-    backup_step();
-    restore_step();
-    if (backup_changed() | (have_screen && menu_changed()))
+    if (!checking) {
+        backup_step();
+        restore_step();
+        files_step();                           /* while it copies, this comes round again through app_pump() */
+    }
+    if (backup_changed() | files_changed() | (have_screen && menu_changed()))
         menu_draw();
 #ifndef QEMU
     hdmi_signal();                              /* after drawing: the picture is ready when it comes back */
 #endif
-    stock_step();                               /* last: the screen says what it is about to do */
+    if (!checking)
+        stock_step();                           /* last: the screen says what it is about to do */
 }
 
-/* from fault(), for ever after a crash: the keyboard still types into the console */
+void app_pump(void)
+{
+    usb_h6_poll();
+    usb_h6_service_ports();
+    usb_h6_service_hubs();
+    usb_h6_queue_idle();
+    serve();
+}
+
+/* from fault(), for ever after a crash: the serial port still takes commands */
 void crash_idle(void)
 {
     usb_h6_poll();
@@ -274,6 +287,14 @@ static uint32_t cpu_mhz(void)
     return (uint32_t)((c1 - c0) / 10000);
 }
 
+static int since_start(void)
+{
+    uint64_t now, hz;
+
+    __asm__ volatile("mrs %0, CNTPCT_EL0; mrs %1, CNTFRQ_EL0" : "=r"(now), "=r"(hz));
+    return (int)(now * 1000 / hz);
+}
+
 int main(void)
 {
     crash_init();
@@ -316,11 +337,12 @@ int main(void)
     kprintf("USB: %d input devices\n", found);
 
     menu_status("");
-    if (!stock_available())                     /* a few seconds, while the screen is still dark */
-        menu_no_stock();
 
     kprintf("type help for the commands\n");
-    kprintf("standby: waiting for power button\n> ");
+    kprintf("standby: waiting for power button, %d ms after the processor started\n> ", since_start());
+    if (stock_available())                      /* the button and the menu work meanwhile */
+        menu_stock_found();
+    kprintf("THE A1200 looked for, %d ms after the processor started\n> ", since_start());
     for (;;) {
         usb_h6_poll();
         usb_h6_service_ports();

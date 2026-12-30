@@ -56,6 +56,10 @@ void scene_line(const char *s, int y, int size, uint32_t colour, int bands)
 
     for (int k = 0; k < n; k++, x += 6 * size) {
         int c = s[k] >= 'a' && s[k] <= 'z' ? s[k] - 32 : s[k];
+        if (c == '_') {                     /* past the font's end, and file names have it */
+            screen_fill(x, MONITOR_Y + y + 6 * size, 5 * size, size, bands ? stops[12] : colour);
+            continue;
+        }
         if (c < 32 || c > 'Z')
             c = '?';
         for (int r = 0; r < 7; r++)

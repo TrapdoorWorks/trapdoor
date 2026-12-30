@@ -29,4 +29,6 @@ const char *stock_items_read(stock_page_fn read, uint8_t *package, uint8_t *boot
  * "boot". NULL, or why not. A boot package can outlive the system, and stock's U-Boot must not be let loose on a NAND
  * that holds something else: it erases blocks by itself. The flash layer's map is kept, and made only once. */
 const char *stock_system_check(thea_read_raw_fn read);
+/* the flash layer stock_system_check() opened; only after it has said NULL */
+struct thea_ftl *stock_system_ftl(void);
 #endif

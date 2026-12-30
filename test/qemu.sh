@@ -16,23 +16,22 @@ type_() { printf '%s\r' "$1" >&3; sleep 1; }
 save() { echo "pmemsave 0x50000000 3686400 \"$out/$1.raw\""; sleep 1; }
 {
     sleep 6
-    save 0-off                      # dark until the power button, here the console command for it
+    save 0-off                      # dark until the power button, here the serial command for it
     echo "sendkey ret"; sleep 1
     type_ power
     save 1-start
     echo "sendkey ret"; sleep 1     # "Trapdoor", first here since there is no stock to offer: not built yet
     save 2-keys
     echo "sendkey down"; sleep 1
-    echo "sendkey ret"; sleep 1     # "Setup"
+    echo "sendkey ret"; sleep 1     # "Tools"
     echo "mouse_move 0 -40"; sleep 1
     echo "mouse_move 0 100"; sleep 1
     echo "mouse_move 0 -50"; sleep 1
     echo "mouse_button 1"; sleep 1
     echo "mouse_button 0"; sleep 1
     save 3-mouse
-    for k in down down down down down up ret; do echo "sendkey $k"; sleep 0.4; done; sleep 1     # "Console"
-    for k in h e l p ret; do echo "sendkey $k"; sleep 0.3; done; sleep 1
-    save 5-console
+    for k in down down down down; do echo "sendkey $k"; sleep 0.4; done; sleep 1     # down to "Back"
+    save 5-back
     type_ help
     type_ info
     type_ usb

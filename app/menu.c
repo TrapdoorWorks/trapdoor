@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  *
  * The menu, on the monitor of an A1200 on a desk: the jobs trapdoor will do, none of them built yet, moved through with
- * keyboard, mouse or gamepad. The console takes the whole screen.
+ * keyboard, mouse or gamepad. A crash report takes the whole screen.
  */
 #include "stock.h"
 #include "backup.h"
+#include "files.h"
 #include "console.h"
 #include "menu.h"
 #include "pad_h6.h"
@@ -14,7 +15,6 @@
 #include "support.h"
 
 #define BACK    0x00121418
-#define PANEL   0x002b2f36
 #define INK     0x00e8eaed
 
 /* on the monitor in the picture: the installer's colours */
@@ -25,22 +25,25 @@
 
 #define TOP     (MONITOR_Y + 55)    /* the first row */
 #define ROW     26
+#define GAP     ROW                 /* between the systems and "Tools" */
+#define JOBS    68                  /* on Tools, from the monitor's top: the first job, */
+#define BACK_ROW 207                /* "Back", */
+#define JOBS_NOTE 192               /* and between them what was last said */
 #define LEFT    (MONITOR_X + 16)
 #define WIDE    (MONITOR_W - 32)
 
-/* two pages: what to start, and behind "Setup" the jobs on the machine. None of either is built yet, the console
- * apart */
+/* two pages: what to start, and behind "Tools" the jobs on the machine. "Trapdoor" and
+ * "Install" are not built yet */
 static const char *const boot_items[] = {
     "The A1200",
     "Trapdoor",
-    "Setup",
+    "Tools",
 };
 static const char *const setup_items[] = {
-    "Back up this machine",
-    "Copy my files to the stick",
-    "Install trapdoor",
-    "Restore a backup",
-    "Console",
+    "Backup",
+    "Restore",
+    "Export",
+    "Install",
     "Back",
 };
 #define COUNT(a)    ((int)(sizeof a / sizeof *a))
@@ -61,22 +64,22 @@ static uint64_t counter(uint64_t *hz)
 }
 
 static int setup;                   /* the second page is up */
-static const char *const *items = boot_items;
-static int count = COUNT(boot_items);
-static int no_stock;             /* its first entry, stock, is left out */
+static const char *const *items = boot_items + 1;
+static int count = COUNT(boot_items) - 1;
+static int no_stock = 1;            /* its first entry, stock, is left out until it has been found */
+static int moved;                   /* the highlight has been moved by hand */
 static int at, changed = 1;
 static int px = SCREEN_W / 2, py = SCREEN_H / 2, held;
 static uint8_t last[8];
 static uint16_t pad_was;
 static const char *status = "";
 static const char *answer = "";
-static int console;                 /* the console is up instead of the menu */
-static const char *crash;
+static const char *crash;           /* set: its report is up instead of the menu, for good */
 static int on;                      /* switched on with the power button */
 
 void menu_power(void)
 {
-    if (backup_running() && on)         /* no standby in the middle of a backup: it would look switched off */
+    if ((backup_running() || files_running()) && on)         /* no standby in the middle of a backup: it would look switched off */
         return;
     on = !on;
     changed = 1;
@@ -88,34 +91,10 @@ int menu_on(void)
 {
     return on;
 }
-static char typed[64];
-static unsigned put_at, got_at;
-
-static void type(char c)
-{
-    if (put_at - got_at < sizeof typed)
-        typed[put_at++ % sizeof typed] = c;
-}
-
-int menu_typed(void)
-{
-    return got_at == put_at ? -1 : typed[got_at++ % sizeof typed];
-}
-
-/* a key of a USB keyboard as a character, as far as the commands need; 0 for none */
-static char character(uint8_t k)
-{
-    if (k >= 0x04 && k <= 0x1d)
-        return (char)('a' + k - 0x04);
-    if (k >= 0x1e && k <= 0x26)
-        return (char)('1' + k - 0x1e);
-    return k == 0x27 ? '0' : k == 0x2c ? ' ' : k == 0x2a ? 8 : k == 0x28 || k == 0x58 ? '\r' : 0;
-}
-
 void menu_crashed(const char *what)
 {
     crash = what;
-    console = on = 1;
+    on = 1;
     changed = 1;
 }
 
@@ -123,14 +102,24 @@ void menu_crashed(const char *what)
  * line under the list; the longer ones start under the heading. */
 static int top(void)
 {
-    int spare = 165 - count * ROW;                  /* that room's height */
+    int spare = 165 - count * ROW - (setup || restoring ? 0 : GAP);     /* that room's height */
 
     return TOP + (!setup && !restoring && spare > 0 ? spare / 2 : 0);
+}
+
+/* where row i is: on the first page, "Tools" stands apart from the systems above it; on Tools, "Back" is the very
+ * last line and the jobs are in the middle of the room above it */
+static int row_y(int i)
+{
+    if (setup && !restoring)
+        return i == count - 1 ? MONITOR_Y + BACK_ROW : MONITOR_Y + JOBS + i * ROW;
+    return top() + i * ROW + (!setup && !restoring && i == count - 1 ? GAP : 0);
 }
 
 static void move(int by)
 {
     at = (at + by + count) % count;
+    moved = 1;
     answer = "";
     changed = 1;
 }
@@ -138,11 +127,11 @@ static void move(int by)
 static void page(int second)
 {
     if (!second)
-        backup_forget();                /* leaving Setup: what a backup said goes with it */
+        backup_forget(), files_forget();    /* leaving Tools: what was said there goes with it */
     setup = second;
     items = second ? setup_items : boot_items + no_stock;
     count = second ? COUNT(setup_items) : COUNT(boot_items) - no_stock;
-    at = second ? 0 : count - 1;                /* coming back, "Setup" is where we were */
+    at = second ? 0 : count - 1;                /* coming back, "Tools" is where we were */
     answer = "";
     changed = 1;
 }
@@ -176,7 +165,7 @@ static void restore_page(int up)
         backup_list();
     } else {
         page(1);
-        at = 3;                                 /* "Restore a backup" is where we were */
+        at = 1;                                 /* "Restore" is where we were */
     }
 }
 
@@ -199,7 +188,7 @@ static void choose(void)
         changed = 1;
         return;
     }
-    if (setup && at == 3) {                     /* Restore a backup */
+    if (setup && at == 1) {                     /* Restore */
         restore_page(1);
         return;
     }
@@ -211,18 +200,21 @@ static void choose(void)
         page(0);
         return;
     }
-    if (setup && at == count - 2) {             /* Console */
-        console = changed = 1;
+    if (setup && at == 2) {                     /* Export */
+        backup_forget();
+        files_start();
+        changed = 1;
         return;
     }
-    if (setup && at == 0) {                     /* Back up this machine */
+    if (setup && at == 0) {                     /* Backup */
+        files_forget();
         backup_start();
         changed = 1;
         return;
     }
     if (!setup && at == 0 && !no_stock) {       /* The A1200 */
         stock_request();
-        answer = "starting the stock system...";
+        answer = "starting THE A1200...";
         changed = 1;
         return;
     }
@@ -230,13 +222,15 @@ static void choose(void)
     changed = 1;
 }
 
-void menu_no_stock(void)
+/* The check for stock ends after the menu is up, so the entry arrives: the highlight starts on it, or, if it has
+ * been moved already, stays on what it was on */
+void menu_stock_found(void)
 {
-    no_stock = 1;
+    no_stock = 0;
     if (!setup && !restoring) {
-        items = boot_items + 1;
-        count = COUNT(boot_items) - 1;
-        at = 0;
+        items = boot_items;
+        count = COUNT(boot_items);
+        at = moved ? at + 1 : 0;
         changed = 1;
     }
 }
@@ -260,7 +254,7 @@ void menu_tick(void)
     if (!holding)
         return;
     uint64_t hz, held_for = counter(&hz) - holding;
-    if (!on || console || restoring != 2 || at != 0 || !(key_held || button_held || fire_held)) {
+    if (!on || crash || restoring != 2 || at != 0 || !(key_held || button_held || fire_held)) {
         holding = 0;
         answer = "too short: keep it held down";
         changed = 1;
@@ -286,13 +280,11 @@ void menu_key(const uint8_t report[8])
             down |= last[j] == k;
         if (k < 4 || down)
             continue;
-        if (!on)
+        if (!on || crash)
             continue;
-        if (console) {
-            if (k == 0x29 && !crash)                    /* Esc */
-                console = 0, changed = 1;
-            else if (character(k))
-                type(character(k));
+        if (files_running()) {                          /* only Esc, which stops it */
+            if (k == 0x29)
+                files_stop();
             continue;
         }
         if (backup_running()) {                         /* only Esc, which stops it */
@@ -317,15 +309,18 @@ void menu_key(const uint8_t report[8])
 
 static int row_at(int x, int y)
 {
-    if (x < LEFT || x >= LEFT + WIDE || y < top() || y >= top() + count * ROW)
+    if (x < LEFT || x >= LEFT + WIDE)
         return -1;
-    return (y - top()) / ROW;
+    for (int i = 0; i < count; i++)
+        if (y >= row_y(i) && y < row_y(i) + ROW)
+            return i;
+    return -1;
 }
 
 void menu_mouse(int buttons, int dx, int dy)
 {
     button_held = buttons & 1;
-    if (console || !on || backup_running()) {
+    if (crash || !on || backup_running() || files_running()) {
         held = buttons & 1;
         return;
     }
@@ -348,7 +343,7 @@ void menu_pad(int pad, uint16_t state)
     uint16_t pressed = state & ~pad_was;
     pad_was = state;
     fire_held = (state & (PAD_FIRE | PAD_PLAY)) != 0;
-    if (console || !on || backup_running())
+    if (crash || !on || backup_running() || files_running())
         return;
     if (pressed & PAD_UP)
         move(-1);
@@ -366,18 +361,18 @@ void menu_status(const char *text)
 
 int menu_changed(void)
 {
-    return changed | (on && console && console_changed());
+    return changed | (on && crash && console_changed());
 }
 
-#define CELL    12                  /* every character of the console takes this much, so that columns line up */
+#define CELL    12                  /* every character of the report takes this much, so that columns line up */
 #define LINE    22
 #define SHOWN   29
 
-static void draw_console(void)
+static void draw_crash(void)
 {
     screen_fill(0, 0, SCREEN_W, SCREEN_H, BACK);
-    screen_fill(0, 0, SCREEN_W, 40, crash ? 0x00aa2222 : PANEL);
-    screen_text(40, 10, crash ? crash : "Console. Type help and Return; Esc goes back to the menu.", 1, INK);
+    screen_fill(0, 0, SCREEN_W, 40, 0x00aa2222);
+    screen_text(40, 10, crash, 1, INK);
     for (int row = 0; row < SHOWN; row++) {
         const char *t = console_line(CONSOLE_ROWS - SHOWN + row);
         for (int i = 0; t[i]; i++) {
@@ -413,6 +408,31 @@ static void note_line(const char *text, int y, uint32_t colour)
     scene_line(text + cut + (text[cut] == ' '), y, 2, colour, 0);
 }
 
+/* the hint under the list: the keys for up, down and Enter, drawn as key caps */
+static void key_hints(void)
+{
+    const int w = 34, h = 24, apart = 10, y = MONITOR_Y + 234;
+    int x = MONITOR_X + MONITOR_W / 2 - (3 * w + 2 * apart) / 2;
+
+    for (int key = 0; key < 3; key++, x += w + apart) {
+        int cx = x + w / 2;
+
+        screen_fill(x + 1, y, w - 2, 1, FAINT);         /* the cap's edge, its corners taken off */
+        screen_fill(x + 1, y + h - 1, w - 2, 1, FAINT);
+        screen_fill(x, y + 1, 1, h - 2, FAINT);
+        screen_fill(x + w - 1, y + 1, 1, h - 2, FAINT);
+        if (key < 2) {                                  /* a triangle, pointing up or down */
+            for (int row = 0; row < 8; row++)
+                screen_fill(cx - 1 - row, y + (key ? h - 9 - row : 8 + row), 2 + 2 * row, 1, TEXT);
+        } else {                                        /* Enter: down, then to the left */
+            screen_fill(cx + 6, y + 5, 3, 10, TEXT);
+            screen_fill(cx - 4, y + 12, 13, 3, TEXT);
+            for (int column = 0; column < 6; column++)
+                screen_fill(cx - 10 + column, y + 13 - column, 1, 1 + 2 * column, TEXT);
+        }
+    }
+}
+
 void menu_draw(void)
 {
     if (restoring == 1)
@@ -423,14 +443,15 @@ void menu_draw(void)
         changed = 0;
         return;
     }
-    if (console) {
-        draw_console();
+    if (crash) {
+        draw_crash();
         changed = 0;
         return;
     }
     scene_draw();
     scene_line("TRAPDOOR", 14, 4, 0, 1);
-    scene_line(restoring ? "restore a backup" : setup ? "setup" : "start which system?", 46, 1, FAINT, 0);
+    if (restoring)
+        scene_line("restore a backup", 46, 1, FAINT, 0);
     if (backup_running()) {
         int r = restore_running();
         scene_line(r == 2 ? "RESTORING" : r ? "PREPARING TO RESTORE" : backup_comparing() ? "COMPARING A BACKUP" :
@@ -447,19 +468,36 @@ void menu_draw(void)
         changed = 0;
         return;
     }
+    if (files_running()) {
+        scene_line("EXPORTING YOUR FILES", 100, 2, TEXT, 0);
+        note_line(files_status(), 140, PICKED);
+        if (files_percent() >= 0) {
+            screen_fill(LEFT + 20, MONITOR_Y + 158, WIDE - 40, 14, FAINT);
+            screen_fill(LEFT + 20, MONITOR_Y + 158, (WIDE - 40) * files_percent() / 100, 14, PICKED);
+        }
+        scene_line("leave the stick and power in", 190, 2, FAINT, 0);
+        scene_line("esc to stop", 243, 2, FAINT, 0);
+        screen_show(-1, -1);
+        changed = 0;
+        return;
+    }
     for (int i = 0; i < count; i++) {
         if (i == at)
-            screen_fill(LEFT, top() + i * ROW, WIDE, ROW - 2, PICKED);
-        scene_line(items[i], top() - MONITOR_Y + i * ROW + 5, 2, i == at ? UNDER : TEXT, 0);
+            screen_fill(LEFT, row_y(i), WIDE, ROW - 2, PICKED);
+        scene_line(items[i], row_y(i) - MONITOR_Y + 5, 2, i == at ? UNDER : TEXT, 0);
     }
-    const char *note = *answer ? answer : setup && *backup_status() ? backup_status() : status;
-    note_line(note, 220, note != status ? PICKED : FAINT);
+    const char *note = *answer ? answer : setup && *files_status() ? files_status() :
+                       setup && *backup_status() ? backup_status() : status;
+    note_line(note, setup && !restoring ? JOBS_NOTE : 220, note != status ? PICKED : FAINT);
     if (holding) {                                              /* how long still to hold */
         uint64_t hz, held_for = counter(&hz) - holding;
         int width = (int)((uint64_t)WIDE * held_for / (HOLD_SECONDS * hz));
         screen_fill(LEFT, TOP + 3 * ROW, width > WIDE ? WIDE : width, 12, PICKED);
     }
-    scene_line(restoring == 2 && at == 0 ? "keep it held down" : "up and down, then press", 243, 2, FAINT, 0);
+    if (restoring == 2 && at == 0)
+        scene_line("keep it held down", 243, 2, FAINT, 0);
+    else
+        key_hints();
     screen_show(px, py);
     changed = 0;
 }

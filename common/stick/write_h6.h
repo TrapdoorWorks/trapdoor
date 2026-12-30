@@ -25,6 +25,12 @@ typedef int (*write_raw_t)(uint32_t lba, uint32_t count, void *data, int write);
 int h6_write_file(write_raw_t raw, const char *path, const void *data, uint32_t size, char *err, uint32_t errlen);
 
 /*
+ * Make the folder at path; the one it goes in must exist. It gets room for some 500 names' entries, as no folder is
+ * made longer here. 0: made, or a folder of that name was there
+ */
+int h6_make_dir(write_raw_t raw, const char *path, char *err, uint32_t errlen);
+
+/*
  * The calls below find and check as above. All return 0, or -1 with a short reason in err and nothing changed (or, if
  * the stick failed while writing, perhaps changed). Folders are refused. Call share_open again after any of them
  */

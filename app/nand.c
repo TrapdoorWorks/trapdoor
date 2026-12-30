@@ -209,7 +209,8 @@ static int read_id(uint8_t id[8])
 static const struct {
     uint32_t flags;
     int chunk;
-} dma_modes[] = { { 0, THEA_RAW176 }, { 0, 1024 }, { CMD_DATA_SWAP, THEA_RAW176 }, { CMD_DATA_SWAP, 1024 } };
+} dma_modes[] = { { CMD_DATA_SWAP, 1024 },     /* the one that works on THE A1200 first: each that fails costs a wait */
+                  { 0, THEA_RAW176 }, { 0, 1024 }, { CMD_DATA_SWAP, THEA_RAW176 } };
 static int dma_mode = -1;               /* -1: programmed I/O */
 
 static int dma_in(uint8_t *out, int mode)

@@ -49,7 +49,8 @@
 #define WINDOW      32          /* sectors read at a time */
 #define LIST_MOST   8192        /* clusters of the folders on the way, the bitmap and the up-case table */
 #define OLD_MOST    256         /* clusters of a file h6_write_file replaces */
-#define NEW_MOST    (H6_WRITE_MOST / SECTOR)
+#define FOLDER_BYTES 16384      /* a new folder's room: 512 entries, as folders are never made longer */
+#define NEW_MOST    (FOLDER_BYTES / SECTOR)     /* also enough for H6_WRITE_MOST */
 #define DIR_MOST    (1u << 18)  /* 32-byte entries we follow in one folder: 8 MB */
 #define SET_MOST    21          /* entries of one file */
 #define ALIASES     4096        /* numbers tried in a short name, NAME~1234 */
@@ -2189,6 +2190,78 @@ static int start_copy(struct job *j, const char *path, const char *new_name)
 /* ---- the calls ---- */
 
 /* what every call does before its work */
+/* a folder, with room for FOLDER_BYTES of entries. There already: fine */
+static int make_dir(const char *path)
+{
+    static uint8_t block[SECTOR] __attribute__((aligned(64)));
+    const char *name;
+    uint32_t n;
+
+    if (open_parent(path, &name, &n))
+        return -1;
+    uint32_t parent = list[dir_first] == v.root ? 0 : list[dir_first];
+    uint32_t length = v.exfat ? 0 : (n + 12) / 13, names = (n + 14) / 15;
+    uint32_t need = v.exfat ? 2 + names : length + 1;
+    if (!v.exfat)
+        alias_basis(name, n);
+    if (find(name, n, need))
+        return -1;
+    if (hit.found)
+        return hit.attr & 0x10 ? 0 : fail("a file has the folder's name");
+    if (hit.room == NONE)
+        return fail("the folder is full");
+
+    uint32_t free = NONE, next = NONE;
+    int info = fsinfo_read();
+    if (info) {
+        free = le(edit + 488, 4);
+        next = le(edit + 492, 4);
+    }
+    unsigned bytes = v.shift + 9;
+    uint32_t count = (FOLDER_BYTES + ((1u << bytes) - 1)) >> bytes;
+    if (choose(count, next))
+        return -1;
+    uint32_t first = fresh[0];
+    if (v.exfat) {
+        make_exfat(name, n, names, first, count << bytes);
+        set[4] = 0x10;
+        put_le(set + 2, set_sum(set, 2 + names), 2);
+    } else {
+        if (make_fat(name, n, length, first, 0))
+            return -1;
+        set[32 * length + 11] = 0x10;
+    }
+
+    /* ---- from here on the stick is written ---- */
+
+    if (info && free != NONE && fsinfo_write(NONE, next))
+        return -1;
+    for (uint32_t s = 0; s < count << v.shift; s++) {
+        clear(block, SECTOR);
+        if (!s && !v.exfat) {           /* FAT32 folders name themselves and the one they are in */
+            for (int i = 0; i < 2; i++) {
+                uint8_t *e = block + 32 * i;
+                uint32_t c = i ? parent : first;
+                for (int k = 0; k < 11; k++)
+                    e[k] = k <= i ? '.' : ' ';
+                e[11] = 0x10;
+                put_le(e + 20, c >> 16, 2);
+                put_le(e + 26, c, 2);
+                fat_dates(e, 1);
+            }
+        }
+        if (put(sector_of(fresh[s >> v.shift]) + (s & ((1u << v.shift) - 1)), 1, block))
+            return -1;
+    }
+    if (table_write(fresh, fresh_count, 1) || (v.exfat && bitmap_write(fresh, fresh_count, 1)))
+        return -1;
+    if (add_entries(v.exfat ? 2 + names : need, v.exfat))
+        return -1;
+    if (info && free != NONE && free <= v.clusters && free >= fresh_count)
+        fsinfo_write(free - fresh_count, fresh[fresh_count - 1]);
+    return 0;
+}
+
 static void begin(write_raw_t raw)
 {
     disk = raw;
@@ -2207,6 +2280,12 @@ static int told(int r, const char *otherwise, char *err, uint32_t errlen)
         err[i] = 0;
     }
     return r;
+}
+
+int h6_make_dir(write_raw_t raw, const char *path, char *err, uint32_t errlen)
+{
+    begin(raw);
+    return told(busy() || make_dir(path) ? -1 : 0, "could not make the folder", err, errlen);
 }
 
 int h6_write_file(write_raw_t raw, const char *path, const void *data, uint32_t size, char *err, uint32_t errlen)
