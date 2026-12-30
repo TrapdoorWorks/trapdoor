@@ -17,6 +17,7 @@
 #include "mmu.h"
 #include "monitor.h"
 #include "files.h"
+#include "scene.h"
 #include "screen.h"
 #include "support.h"
 #include "system.h"
@@ -285,6 +286,7 @@ static int launch(void)
         return 0;
     if (menu_changed() && have_screen)
         menu_draw();
+    scene_dive(found[i].name);
     launch_prepare(&found[i]);
     kprintf("app: starting %s\n", found[i].name);
     usb_h6_halt();
