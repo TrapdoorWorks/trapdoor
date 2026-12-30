@@ -1,0 +1,93 @@
+name: release
+
+# Run it from the Actions tab: choose what to bump, or type a version. It builds, then tags and publishes.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "What to increase (ignored when a version is typed below)"
+        type: choice
+        options: [build, minor, major]
+        default: build
+      version:
+        description: "Or an exact version, for example 1.2.0 or 1.0.0-rc1 (leave empty to use the bump)"
+        type: string
+        required: false
+      prerelease:
+        description: "Mark the GitHub release as a pre-release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  version:
+    name: work out the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Work out the version
+        id: ver
+        env:
+          BUMP: ${{ inputs.bump }}
+          TYPED: ${{ inputs.version }}
+        run: |
+          V=$(bash tools/next-version.sh "$BUMP" "$TYPED")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Releasing $V" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  publish:
+    name: tag and publish
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: trapdoor
+          path: kit
+      - name: Tag and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+          PRE: ${{ inputs.prerelease }}
+        run: |
+          set -e
+          (cd kit && zip -qr "../trapdoor-$V.zip" .)
+          sha256sum "trapdoor-$V.zip" > SHA256SUMS.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$V" -m "trapdoor $V"
+          git push origin "v$V"
+          FLAGS=""
+          if [ "$PRE" = true ] || [[ $V == *-* ]]; then FLAGS=--prerelease; fi
+          gh release create "v$V" "trapdoor-$V.zip" SHA256SUMS.txt --title "trapdoor $V" $FLAGS \
+            --notes "Unzip it on your computer and read START-HERE.txt."
+      # the VERSION file names the last release, so that the builds after it carry its number; not for a pre-release
+      - name: Record the version
+        if: ${{ !inputs.prerelease && !contains(needs.version.outputs.version, '-') && github.ref == 'refs/heads/main' }}
+        env:
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          set -e
+          git fetch -q origin main && git checkout -q -B main origin/main
+          echo "$V" > VERSION
+          git diff --quiet VERSION && exit 0
+          git commit -q -m "VERSION $V" VERSION
+          git push -q origin main

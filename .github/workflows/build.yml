@@ -8,6 +8,11 @@ on:
   pull_request:
     paths-ignore: ['**.md', 'LICENSE']
   workflow_dispatch:
+  workflow_call:                 # release.yml builds through this, with the version it is releasing
+    inputs:
+      version:
+        type: string
+        default: ''
 
 defaults:
   run:
@@ -34,11 +39,17 @@ jobs:
       - name: The boot loader
         run: bash boot/build.sh work
       - name: Pack
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           mkdir -p kit/fel
           cp -r work/boot/out/stick/trapdoor kit/
           cp work/boot/out/u-boot-fel.bin work/boot/out/loader-fel.bin out/trapdoor.bin pc/start.cmd pc/uEnv.txt kit/fel/
           cp LICENSE pc/START-HERE.txt kit/
+          # a release has its own number; another build, the last release's and its commit
+          V=${VERSION:-$(cat VERSION)+${GITHUB_SHA::7}}
+          echo "$V" > kit/VERSION.txt
+          sed -i "1s/^TRAPDOOR:/TRAPDOOR $V:/" kit/START-HERE.txt
           (cd kit && find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS && cat SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
