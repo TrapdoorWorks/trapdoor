@@ -113,9 +113,11 @@ dd if=u-boot-sunxi-with-spl.bin bs=32768 skip=1 status=none >> "$O/u-boot-fel.bi
 # Fourth and fifth: the pair for booting from the NAND with as little on it as possible. The loader reads a stick's
 # trapdoor/boot/boot.txt and runs thea_stick; with no stick, or if that comes back, it starts stock. The U-Boot on the
 # stick has the screen, and runs trapdoor from the stick.
-# the sockets' 5 V first; a stick slow to wake is given a second look
+# the sockets' 5 V first; when no stick answers they are switched off and on and looked at again, twice: one that woke
+# badly stays that way for as long as it has power
 LOOK='for thea_n in 0 1 2 3; do if load usb ${thea_n} 0x43100000 trapdoor/boot/boot.txt; then env import -t 0x43100000 ${filesize}; setenv thea_dev ${thea_n}; run '
-LOAD="$POWER"'usb start; '"$LOOK"'thea_stick; fi; done; sleep 3; usb reset; '"$LOOK"'thea_stick; fi; done; usb stop; thea_stockboot'
+AGAIN='usb stop; setexpr thea_pd ${thea_pd} "^" 1; mw.l 0x07022034 ${thea_pd}; sleep 2; setexpr thea_pd ${thea_pd} "|" 1; mw.l 0x07022034 ${thea_pd}; sleep 2; usb start; '
+LOAD="$POWER"'usb start; '"$LOOK"'thea_stick; fi; done; '"$AGAIN$LOOK"'thea_stick; fi; done; '"$AGAIN$LOOK"'thea_stick; fi; done; usb stop; thea_stockboot'
 STICKCMD='usb start; '"$LOOK"'thea_trapdoor; fi; done; reset'
 command_is() {
   bash -n -c "$1" || { echo "the boot command does not parse"; exit 1; }

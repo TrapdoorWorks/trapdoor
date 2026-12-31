@@ -8,7 +8,8 @@
 
 1. Stock's `boot0` loads the boot package. Its `monitor` item is our BL31 behind a stub (`loader/monitor.S`); its
    `u-boot` item is a cut-down U-Boot, the **loader**.
-2. The loader looks for `trapdoor/boot/boot.txt` on a stick, twice, and runs its `thea_stick`.
+2. The loader looks for `trapdoor/boot/boot.txt` on a stick and runs its `thea_stick`. When no
+   stick answers it switches the sockets off and on and looks again, twice.
 3. `thea_stick` (`stick/boot.txt`) starts the stick's full U-Boot, the one with the screen. That reads `boot.txt` again
    and runs `thea_trapdoor`, which starts `trapdoor.bin`.
 4. With no stick, `thea_stockboot` (`loader/thea_stockboot.c`) runs the program in `stockboot/`: it waits for the power
