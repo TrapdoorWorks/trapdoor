@@ -26,7 +26,7 @@ jobs:
       - name: Tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git gcc g++ libc6-dev make patch flex bison bc swig \
+          apt-get install -y --no-install-recommends ca-certificates curl git gcc g++ libc6-dev make patch flex bison bc swig \
             python3 python3-dev python3-setuptools python3-pyelftools libssl-dev libgnutls28-dev uuid-dev \
             dosfstools mtools
       - uses: actions/checkout@v7
@@ -34,6 +34,7 @@ jobs:
         run: |
           bash test/apps.sh
           bash test/prefs.sh
+          sh test/wifi.sh
       - name: The program
         run: sh build.sh
       - name: The boot loader
@@ -41,11 +42,19 @@ jobs:
       - name: Pack
         env:
           VERSION: ${{ inputs.version }}
+          LINUX_FIRMWARE: 9a2a3333228a853a6e1f0fbb4ce0176335c337df
         run: |
           mkdir -p kit/fel
           cp -r work/boot/out/stick/trapdoor kit/
           cp work/boot/out/u-boot-fel.bin work/boot/out/loader-fel.bin out/trapdoor.bin pc/start.cmd pc/uEnv.txt kit/fel/
           cp LICENSE pc/START-HERE.txt kit/
+          # Realtek's firmware for the two Wi-Fi chips, unchanged, with its licence: from one commit of linux-firmware
+          mkdir -p kit/trapdoor/firmware
+          url=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain
+          for f in rtl8188eufw.bin rtl8192cufw_TMSC.bin; do
+            curl -fsSL -o kit/trapdoor/firmware/$f "$url/rtlwifi/$f?id=$LINUX_FIRMWARE"
+          done
+          curl -fsSL -o kit/trapdoor/firmware/LICENCE.txt "$url/LICENSES/LICENCE.rtlwifi-firmware.txt?id=$LINUX_FIRMWARE"
           # a release has its own number; another build, the last release's and its commit
           V=${VERSION:-$(cat VERSION)+${GITHUB_SHA::7}}
           echo "$V" > kit/VERSION.txt

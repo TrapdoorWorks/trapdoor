@@ -159,14 +159,14 @@ int main(int argc, char **argv)
     sectors = (uint32_t)(st.st_size / 512);
 
     if (argc > 3 && !strcmp(argv[3], "--init")) {
-        static const char *const folders[] = { "trapdoor", "trapdoor/bin", "trapdoor/floppies",
-                                               "trapdoor/shared", "trapdoor/harddrives", "outside" };
+        static const char *const folders[] = { "trapdoor", "bin", "floppies",
+                                               "shared", "harddrives", "outside" };
         const h6_store_t *store = h6_store(raw, 0, 0);
         for (int i = 0; i < 6; i++)
             if (store->make_dir(folders[i]))
                 return 1;
         char err[80] = "";
-        if (h6_write_file(raw, "secret.txt", "not for ftp\n", 12, err, sizeof err) ||
+        if (h6_write_file(raw, "secret.txt", "at the top!\n", 12, err, sizeof err) ||
             h6_write_file(raw, "outside/secret.txt", "not for ftp\n", 12, err, sizeof err)) {
             fprintf(stderr, "%s\n", err);
             return 1;

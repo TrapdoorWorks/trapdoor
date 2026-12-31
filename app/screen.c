@@ -162,8 +162,16 @@ static const uint16_t arrow_line[16] = { 0x8000, 0xc000, 0xa000, 0x9000, 0x8800,
 static const uint16_t arrow_fill[16] = { 0x0000, 0x0000, 0x4000, 0x6000, 0x7000, 0x7800, 0x7c00, 0x7e00,
                                          0x7f00, 0x7800, 0x6800, 0x4400, 0x0400, 0x0200, 0x0200, 0x0000 };
 
+static uint32_t shows;
+
+uint32_t screen_count(void)
+{
+    return shows;
+}
+
 void screen_show(int px, int py)
 {
+    shows++;
     static uint32_t line[SCREEN_W];
 
     for (int y = 0; y < SCREEN_H; y++) {

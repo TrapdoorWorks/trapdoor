@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include "copy_h6.h"
+#include "wifi_h6.h"
 #include "kept_h6.h"
 #include "perf_h6.h"
 #include "queue_h6.h"
@@ -150,7 +151,8 @@ static struct net {
     uintptr_t step_trb;                 /* whose completion ends the step */
 } net;
 
-static struct device *wifi;               /* a Realtek 8188EU, set up and waiting for wifi_h6.c */
+static struct device *wifi;               /* a Realtek adapter, set up and waiting for wifi_h6.c */
+static int wifi_chip;                     /* which of H6_WIFI_* it is */
 static uint32_t wifi_setups;              /* how many times one has been: it starts from nothing each time */
 
 /*
@@ -1110,9 +1112,11 @@ static void stick_start(struct device *d, int in_address, int in_packet, int out
 
     h6_queue_discard();                         /* what waited was for the stick before */
     h6_queue_init(write_now, flush_now);
-    stick.wrapper = alloc(128, 128);
-    stick.buffer = alloc(BULK_MOST, BULK_MOST);
-    if (!stick.wrapper || !stick.buffer || !ring_new(&stick.in_ring) || !ring_new(&stick.out_ring))
+    if (!stick.wrapper)                         /* kept for the next stick: alloc() takes nothing back */
+        stick.wrapper = alloc(128, 128);
+    if (!stick.buffer)
+        stick.buffer = alloc(BULK_MOST, BULK_MOST);
+    if (!stick.wrapper || !stick.buffer || !ring_again(&stick.in_ring) || !ring_again(&stick.out_ring))
         return;
 
     if (in > d->entries)
@@ -1161,6 +1165,7 @@ static int transfer(uint32_t lba, uint32_t count, void *data, int write)
 
         if (write)
             h6_copy((void *)b, p, n * 512);
+        usb_h6_disk_used();
         uint64_t at = ticks();
         int failed = scsi(cdb, 10, n * 512, !write);
         h6_perf_add(write ? H6_PERF_STICK_WRITE : H6_PERF_STICK_READ, ticks() - at);
@@ -1701,8 +1706,10 @@ static void enumerate(int root_port, int speed, uint32_t route, int depth, int t
         return;
     }
 
-    /* Realtek's 8188EUS, under its own numbers or Edimax's */
-    if ((vendor == 0x7392 && product == 0xb811) || (vendor == 0x0bda && product == 0x8179)) {
+    /* Realtek's 8188EUS, under its own numbers or Edimax's, and the older 8188CUS */
+    int eus = (vendor == 0x7392 && product == 0xb811) || (vendor == 0x0bda && product == 0x8179);
+    if (eus || (vendor == 0x0bda && product == 0x8176)) {
+        wifi_chip = eus ? H6_WIFI_8188EU : H6_WIFI_8188CUS;
         wifi_start(d, total);
         adapter_note(d, 1, 1, string, vendor, product, 0);
         return;
@@ -2107,6 +2114,11 @@ int usb_h6_wifi_present(void)
     return wifi != 0;
 }
 
+int usb_h6_wifi_chip(void)
+{
+    return wifi_chip;
+}
+
 uint32_t usb_h6_wifi_generation(void)
 {
     return wifi ? wifi_setups : 0;
@@ -2187,6 +2199,12 @@ int usb_h6_wifi_reg(void *ctx, int write, uint16_t addr, void *buf, int len)
         for (int i = 0; i < len; i++)
             ((volatile uint8_t *)data)[i] = b[i];
     int got = control(wifi, write ? 0x40 : 0xc0, 5, addr, 0, len);
+    static uint32_t told;                       /* the first that fails, once for each time it is set up */
+    if (got != len && told != wifi_setups) {
+        told = wifi_setups;
+        kprintf("[USB] Wi-Fi %s of register %04x, %d bytes, failed: got %d, code %d\n", write ? "write" : "read", addr,
+                len, got, wait_code);
+    }
     if (!write)
         for (int i = 0; i < got && i < len; i++)
             b[i] = data8(i);

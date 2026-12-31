@@ -92,6 +92,22 @@ USING THE MENU
     After                    how long the countdown is
     Remember last            highlight what you started last time
     Power on after restore   when power comes back, go on without the power button (not yet confirmed on a machine)
+    Network                  file access (FTP) and a web page for your PC, by cable or Wi-Fi
+
+  Network, in Settings:
+    Cable             a USB Ethernet adapter needs no setting up; its address is shown here
+    Wi-Fi             a list of networks: choose yours and type its password. Needs a USB adapter with Realtek's
+                      RTL8188EUS or RTL8188CUS chip, and a WPA2 network on 2.4 GHz
+    Password          set this first; at least 8 characters
+    File access       on: open ftp://a1200.local in an FTP program such as FileZilla (at most 2 connections), any user
+                      name, and your password. It reaches the whole stick, your drive images too
+    Web API           on: open http://a1200.local in a browser for the screen, keys, a restart and the log
+    Use both at home only: nothing is encrypted.
+    Address           automatic: from your router. Or static: set the IP address, netmask, gateway and DNS
+                      server yourself
+
+  Time, in Settings: from a time server on the internet, so that files get the right date. Set your time zone with the
+  left and right keys, again when summer time begins and ends. Empty the time server's name to switch it off.
 
   Tools:
     Backup            saves the whole machine to the stick, in trapdoor\backups

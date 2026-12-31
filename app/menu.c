@@ -19,6 +19,7 @@
 #include "screen.h"
 #include "support.h"
 #include "tray.h"
+#include "wifi.h"
 
 #define BACK    0x00121418
 #define INK     0x00e8eaed
@@ -49,6 +50,11 @@ static const char *boot_list[APPS_MOST + 1 + FOOT] = { "Settings", "Tools" };
 static int boot_count = FOOT;
 /* the first page is the box of disks: each item's height, the one on its way into the drive and the one in it */
 #define ITEMS_MOST  (APPS_MOST + 1 + FOOT)
+/* and on the monitor their names: this many of the systems at once, more scroll, and "Settings" and "Tools" under them */
+#define BOOT_SHOWN  5
+#define BOOT_TOP    (MONITOR_Y + 48)
+#define BOOT_FOOT   (BOOT_TOP + BOOT_SHOWN * ROW + 5)
+static int boot_scroll;             /* the first shown */
 static int lift[ITEMS_MOST];
 static uint64_t flying;             /* counter value when a disk was taken, 0 when none is on its way */
 static char taken[6 + APP_NAME + 1];        /* its name: the list may change meanwhile */
@@ -97,6 +103,9 @@ static int have_stock;              /* found: it heads the first page */
 static int moved;                   /* the highlight has been moved by hand */
 static int at, changed = 1;
 static int px = SCREEN_W / 2, py = SCREEN_H / 2, held;
+static uint64_t clicked;            /* counter value when a disk was clicked once, 0 when none was */
+static int click_x, click_y;
+static char click_name[sizeof taken];
 static uint8_t last[8];
 static uint16_t pad_was;
 static const char *status = "";
@@ -107,13 +116,28 @@ static int on;                      /* switched on with the power button */
 static struct prefs prefs = { .delay = 5 };
 static int configuring;             /* the Settings page is up (with setup set) */
 static int to_save, have_stick;
-static char row_text[5][48];
-static const char *config_items[] = { row_text[0], row_text[1], row_text[2], row_text[3], row_text[4],
+static char row_text[6][48];
+static const char *config_items[] = { row_text[0], row_text[1], row_text[2], row_text[3], row_text[4], row_text[5],
                                       "Back" };
 static int networking;              /* the Network page is up, behind Settings (configuring stays set) */
-static char net_text[3][48];
-static const char *net_items[] = { net_text[0], net_text[1], net_text[2], "Back" };
-static int typing_password;         /* 1: a new password is being typed; 2: and FTP is to go on with it */
+static char net_text[6][48];
+static const char *net_items[] = { net_text[0], net_text[1], net_text[2], net_text[3], net_text[4], net_text[5], "Back" };
+enum { NET_CABLE, NET_WIFI, NET_PASSWORD, NET_FTP, NET_API, NET_ADDRESS };
+static int addressing;              /* the Address page is up, behind Network (networking stays set) */
+static char addr_text[1 + NETWORK_PARTS][48];
+static const char *addr_items[] = { addr_text[0], addr_text[1], addr_text[2], addr_text[3], addr_text[4], "Back" };
+static int timing;                  /* the Time page is up, behind Settings (configuring stays set) */
+static char time_text[3][48];
+static const char *time_items[] = { time_text[0], time_text[1], time_text[2], "Back" };
+enum { TIME_NOW, TIME_SERVER, TIME_ZONE };
+static int picking;                 /* the list of Wi-Fi networks is up, behind Network (networking stays set) */
+static const char *pick_items[H6_WIFI_NETWORKS + 3];    /* the networks, "Look again", "Forget ...", "Back" */
+static int picks;                   /* how many of them are networks */
+static char pick_name[WIFI_NAME_MOST + 1];   /* the one whose password is being typed */
+static int typing_password;         /* 1: a new password is being typed; 2: and FTP is to go on with it; 3: Wi-Fi's; 4: the API;
+                                     * TYPING_PART and on: no password but a part of the address, or the time server */
+#define TYPING_PART     5
+#define TYPING_SERVER   (TYPING_PART + NETWORK_PARTS)
 static char password[NETWORK_PASSWORD_MOST + 1];
 static int password_length;
 static uint64_t counting;           /* counter value when the count to an automatic start began, 0 when none */
@@ -189,9 +213,21 @@ static void config_fill(void)
     text(row_text[2], "Remember last: ", prefs.remember ? "yes" : "no");
     text(row_text[3], "Power on after restore: ", prefs.poweron ? "yes" : "no");
     text(row_text[4], "Network: ", network_address());
-    text(net_text[0], "Cable: ", network_address());
-    text(net_text[1], "Password: ", network_has_password() ? "set" : "not set");
-    text(net_text[2], "File access (FTP): ", network_ftp() ? "on" : "off");
+    text(net_text[NET_CABLE], "Cable: ", network_cable());
+    text(net_text[NET_WIFI], "Wi-Fi: ", network_wifi());
+    text(net_text[NET_PASSWORD], "Password: ", network_has_password() ? "set" : "not set");
+    text(net_text[NET_FTP], "File access (FTP): ", network_ftp() ? "on" : "off");
+    text(net_text[NET_API], "Web API: ", network_api() ? "on" : "off");
+    text(net_text[NET_ADDRESS], "Address: ", network_manual() ? "static" : "automatic");
+    text(addr_text[0], "Address: ", network_manual() ? "static" : "automatic");
+    static const char *const parts[NETWORK_PARTS] = { "IP address: ", "Netmask: ", "Gateway: ", "DNS server: " };
+    for (int i = 0; i < NETWORK_PARTS; i++)
+        text(addr_text[1 + i], parts[i], *network_part(i) ? network_part(i) : "none");
+    text(row_text[5], "Time: ", network_time());
+    text(time_text[TIME_NOW], "Now: ", network_time());
+    const char *server = network_time_server();
+    text(time_text[TIME_SERVER], strlen(server) > 20 ? "" : "Time server: ", *server ? server : "off");
+    text(time_text[TIME_ZONE], "Time zone: ", network_zone());
 }
 
 /* the next choice of what a row holds */
@@ -235,6 +271,12 @@ static int first_page(void)
     return !setup && !restoring;
 }
 
+/* a list that scrolls, with "Back" fixed under it: the backups, or the Wi-Fi networks */
+static int listing(void)
+{
+    return restoring == 1 || picking;
+}
+
 /* where the list's first row is, under the heading */
 static int top(void)
 {
@@ -244,21 +286,37 @@ static int top(void)
 /* where row i is, or -1000 when it is not a row or is scrolled out of sight. On Tools, "Back" is the very last line and the jobs are in the middle of the room above it */
 static int row_y(int i)
 {
-    if (setup && !restoring)
-        return i == count - 1 ? MONITOR_Y + BACK_ROW : MONITOR_Y + JOBS + i * JOB_ROW;
-    if (restoring == 1) {                       /* the backups scroll, and "Back" stays under them */
+    if (setup && !restoring && !picking)
+        return i == count - 1 ? MONITOR_Y + BACK_ROW : MONITOR_Y + JOBS + i * (count > 6 ? JOB_ROW - 1 : JOB_ROW);
+    if (listing()) {
         int rows = count - 1 < LIST_SHOWN ? count - 1 : LIST_SHOWN;
         if (i == count - 1)
             return top() + rows * ROW;
         return i >= list_scroll && i < list_scroll + rows ? top() + (i - list_scroll) * ROW : -1000;
     }
-    return first_page() ? -1000 : top() + i * ROW;          /* the first page is the box of disks */
+    if (first_page()) {
+        if (i >= count - FOOT)
+            return BOOT_FOOT;
+        return i >= boot_scroll && i < boot_scroll + BOOT_SHOWN ? BOOT_TOP + (i - boot_scroll) * ROW : -1000;
+    }
+    return top() + i * ROW;
 }
 
-/* keep the highlighted backup on the screen */
+/* keep the highlighted row on the screen */
 static void follow(void)
 {
-    if (restoring == 1) {
+    if (first_page()) {
+        int systems = count - FOOT;
+        if (at < systems && at < boot_scroll)
+            boot_scroll = at;
+        if (at < systems && at >= boot_scroll + BOOT_SHOWN)
+            boot_scroll = at - BOOT_SHOWN + 1;
+        if (boot_scroll > systems - BOOT_SHOWN)
+            boot_scroll = systems - BOOT_SHOWN;
+        if (boot_scroll < 0)
+            boot_scroll = 0;
+    }
+    if (listing()) {
         if (at < count - 1 && at < list_scroll)
             list_scroll = at;
         if (at < count - 1 && at >= list_scroll + LIST_SHOWN)
@@ -283,7 +341,7 @@ static void move(int by)
 static void page(int second)
 {
     int configuring_was = configuring;
-    configuring = networking = 0;
+    configuring = networking = picking = addressing = timing = 0;
     if (!second)
         backup_forget(), files_forget();    /* leaving Tools: what was said there goes with it */
     setup = second;
@@ -351,7 +409,7 @@ static void config_page(void)
 {
     backup_forget(), files_forget();
     setup = configuring = 1;
-    networking = 0;
+    networking = picking = addressing = timing = 0;
     config_fill();
     items = config_items;
     count = COUNT(config_items);
@@ -363,6 +421,7 @@ static void config_page(void)
 static void network_page(void)
 {
     networking = 1;
+    picking = addressing = 0;
     config_fill();
     items = net_items;
     count = COUNT(net_items);
@@ -371,21 +430,175 @@ static void network_page(void)
     changed = 1;
 }
 
+static void time_page(void)
+{
+    timing = 1;
+    config_fill();
+    items = time_items;
+    count = COUNT(time_items);
+    at = TIME_SERVER;
+    answer = "";
+    changed = 1;
+}
+
+/* the time zone, half an hour on or back */
+static void zone_by(int step)
+{
+    if (!have_stick) {
+        answer = "put a stick in first";
+    } else {
+        network_zone_by(step);
+        answer = "";
+        config_fill();
+    }
+    changed = 1;
+}
+
+static void time_choose(void)
+{
+    answer = "";
+    changed = 1;
+    if (at == count - 1) {
+        config_page();
+        at = 5;                                     /* "Time" is where we were */
+    } else if (at == TIME_ZONE) {
+        zone_by(1);
+    } else if (at == TIME_SERVER && !have_stick) {
+        answer = "put a stick in first";
+    } else if (at == TIME_SERVER) {
+        const char *now = network_time_server();
+        password_length = (int)strlen(now);
+        memcpy(password, now, (size_t)password_length + 1);
+        typing_password = TYPING_SERVER;
+    }
+}
+
+static void address_page(void)
+{
+    addressing = 1;
+    config_fill();
+    items = addr_items;
+    count = COUNT(addr_items);
+    at = 0;
+    answer = "";
+    changed = 1;
+}
+
+static void address_choose(void)
+{
+    answer = "";
+    changed = 1;
+    if (at == count - 1) {
+        network_page();
+        at = NET_ADDRESS;
+    } else if (!at) {
+        network_set_manual(!network_manual());
+        config_fill();
+    } else if (!network_manual()) {
+        answer = "from the router: change Address first";
+    } else {
+        const char *now = network_part(at - 1);
+        password_length = (int)strlen(now);
+        memcpy(password, now, (size_t)password_length + 1);
+        typing_password = TYPING_PART + at - 1;
+    }
+}
+
+/* the list as it is now, the highlight staying on what it was on */
+static void pick_fill(void)
+{
+    char was[WIFI_NAME_MOST + 1] = "";
+    int n = wifi_count(), from_end = count - at;
+
+    if (at < picks)
+        memcpy(was, pick_items[at], strlen(pick_items[at]) + 1);
+    /* the names are in wifi.c's list, which is only filled again before this is called again */
+    for (int i = 0; i < n; i++)
+        pick_items[i] = wifi_network(i)->ssid;
+    int all = n;
+    pick_items[all++] = wifi_looking() ? "looking..." : "Look again";
+    if (wifi_name()[0])
+        pick_items[all++] = "Forget the saved network";
+    pick_items[all++] = "Back";
+    items = pick_items;
+    at = was[0] || !n ? all - from_end : 0;
+    for (int i = 0; was[0] && i < n; i++)
+        if (!strcmp(was, pick_items[i]))
+            at = i;
+    if (at < 0 || at >= all)
+        at = 0;
+    picks = n;
+    count = all;
+    follow();
+    changed = 1;
+}
+
+static void pick_page(void)
+{
+    picking = 1;
+    picks = 0;
+    at = count = 0;
+    list_scroll = 0;
+    answer = "";
+    wifi_look(0);
+    pick_fill();
+    at = 0;
+}
+
+static void pick_choose(void)
+{
+    answer = "";
+    changed = 1;
+    if (at == count - 1) {
+        network_page();
+        at = NET_WIFI;
+    } else if (at == picks) {
+        wifi_look(1);
+        pick_fill();
+    } else if (at > picks) {
+        wifi_forget();
+        network_page();
+        at = NET_WIFI;
+    } else if (wifi_network(at)->security != H6_WIFI_WPA2) {
+        answer = wifi_network(at)->security == H6_WIFI_OPEN ? "open networks are not supported"
+                                                            : "only WPA2 networks are supported";
+    } else if (wifi_joined() && !strcmp(wifi_name(), pick_items[at])) {
+        answer = "already on this network";
+    } else {
+        memcpy(pick_name, pick_items[at], strlen(pick_items[at]) + 1);
+        typing_password = 3;
+    }
+}
+
 /* the password's page is done with: take it, or not. It is wiped here either way */
 static void password_done(int go)
 {
-    int then_on = typing_password == 2;
+    int then_on = typing_password == 2, then_api = typing_password == 4;
 
     if (!typing_password)
         return;
-    if (go) {
-        if (network_set_password(password)) {
+    if (go && typing_password >= TYPING_PART) {
+        const char *why = typing_password == TYPING_SERVER ? network_set_time_server(password)
+                                                           : network_set_part(typing_password - TYPING_PART, password);
+        if (why) {
+            answer = why;
+            changed = 1;
+            return;                                 /* go on typing */
+        }
+    } else if (go) {
+        if (typing_password == 3 ? wifi_join(pick_name, password) : network_set_password(password)) {
             answer = "at least 8 characters";
             changed = 1;
             return;                                 /* go on typing */
         }
         if (then_on)
             network_set_ftp(1);
+        if (then_api)
+            network_set_api(1);
+        if (typing_password == 3) {
+            network_page();                         /* where it says how the joining goes */
+            at = NET_WIFI;
+        }
     }
     typing_password = 0;
     password_length = 0;
@@ -403,12 +616,21 @@ static void network_choose(void)
     if (at == count - 1) {
         config_page();
         at = 4;                                     /* "Network" is where we were */
+    } else if (at == NET_WIFI && !wifi_present()) {
+        answer = !strcmp(network_wifi(), "not supported") ? "this adapter is not supported" : "plug in a Wi-Fi adapter";
     } else if (at && !have_stick) {
         answer = "put a stick in first";            /* the settings are kept on it, and it is what is served */
-    } else if (at == 1 || (at == 2 && !network_has_password())) {
-        typing_password = at;
-    } else if (at == 2) {
+    } else if (at == NET_WIFI) {
+        pick_page();
+    } else if (at == NET_ADDRESS) {
+        address_page();
+    } else if (at == NET_PASSWORD || ((at == NET_FTP || at == NET_API) && !network_has_password())) {
+        typing_password = at == NET_FTP ? 2 : at == NET_API ? 4 : 1;
+    } else if (at == NET_FTP) {
         network_set_ftp(!network_ftp());
+        config_fill();
+    } else if (at == NET_API) {
+        network_set_api(!network_api());
         config_fill();
     }
 }
@@ -416,6 +638,14 @@ static void network_choose(void)
 void menu_network(void)
 {
     config_fill();
+    if (picking && !typing_password) {
+        if (wifi_present()) {
+            pick_fill();
+        } else {                                    /* pulled out */
+            network_page();
+            at = NET_WIFI;
+        }
+    }
     changed = 1;
 }
 
@@ -456,6 +686,18 @@ static void start_system(int i)
 
 static void choose(void)
 {
+    if (picking) {
+        pick_choose();
+        return;
+    }
+    if (timing) {
+        time_choose();
+        return;
+    }
+    if (addressing) {
+        address_choose();
+        return;
+    }
     if (networking) {
         network_choose();
         return;
@@ -465,6 +707,8 @@ static void choose(void)
             page(0);
         else if (at == 4)
             network_page();
+        else if (at == 5)
+            time_page();
         else
             config_change(at);
         return;
@@ -874,12 +1118,86 @@ static void password_key(uint8_t k, int shift)
         password_done(1);
     else if (k == 0x29)
         password_done(0);
-    if (c && password_length < NETWORK_PASSWORD_MOST) {
+    if (typing_password == TYPING_SERVER) {
+        if ((c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && c != '.' && c != '-')
+            c = 0;
+    } else if (typing_password >= TYPING_PART && ((c < '0' || c > '9') && c != '.'))
+        c = 0;
+    if (c && password_length < (typing_password == TYPING_SERVER ? 40 : typing_password >= TYPING_PART ? 15 : typing_password == 3 ? WIFI_PASSWORD_MOST : NETWORK_PASSWORD_MOST)) {
         password[password_length++] = c;
         password[password_length] = 0;
         answer = "";
     }
     changed = 1;
+}
+
+/* a key has gone down */
+static void key_down(uint8_t k, int shift)
+{
+    if (!on || crash)
+        return;
+    touched();
+    clicked = 0;
+    if (naming) {
+        name_key(k, shift);
+        return;
+    }
+    if (network_receiving()) {                      /* only Esc, which stops it */
+        if (k == 0x29)
+            network_stop();
+        return;
+    }
+    if (typing_password) {
+        password_key(k, shift);
+        return;
+    }
+    if (files_running()) {                          /* only Esc, which stops it */
+        if (k == 0x29)
+            files_stop();
+        return;
+    }
+    if (backup_running()) {                         /* only Esc, which stops it */
+        if (k == 0x29 && install_running())
+            install_stop();
+        else if (k == 0x29)
+            backup_stop();
+        return;
+    }
+    if (k == 0x29 && asking_install)                /* Esc */
+        install_leave();
+    else if (k == 0x29 && restoring)
+        restore_page(0);
+    else if (flying) {                              /* only Esc, which puts the disk back */
+        if (k == 0x29)
+            flying = 0, changed = 1;
+    } else if (first_page() && (k == 0x52 || k == 0x50))    /* up, left */
+        move(-1);
+    else if (first_page() && (k == 0x51 || k == 0x4f))      /* down, right */
+        move(1);
+    else if (k == 0x29 && picking) {
+        network_page();
+        at = NET_WIFI;
+    } else if (k == 0x29 && timing) {
+        config_page();
+        at = 5;
+    } else if (timing && at == TIME_ZONE && (k == 0x4f || k == 0x50)) {      /* right, left */
+        zone_by(k == 0x4f ? 1 : -1);
+    } else if (k == 0x29 && addressing) {
+        network_page();
+        at = NET_ADDRESS;
+    } else if (k == 0x29 && networking) {
+        config_page();
+        at = 4;
+    } else if (k == 0x29 && configuring)
+        page(0);
+    else if (k == 0x29 && setup)
+        page(0);
+    else if (k == 0x52)                             /* up */
+        move(-1);
+    else if (k == 0x51)                             /* down */
+        move(1);
+    else if (k == 0x28 || k == 0x58 || k == 0x2c)   /* Return, Enter, space */
+        choose();
 }
 
 void menu_key(const uint8_t report[8])
@@ -894,61 +1212,19 @@ void menu_key(const uint8_t report[8])
             down |= last[j] == k;
         if (k < 4 || down)
             continue;
-        if (!on || crash)
-            continue;
-        touched();
-        if (naming) {
-            name_key(k, report[0] & 0x22);
-            continue;
-        }
-        if (network_receiving()) {                      /* only Esc, which stops it */
-            if (k == 0x29)
-                network_stop();
-            continue;
-        }
-        if (typing_password) {
-            password_key(k, report[0] & 0x22);
-            continue;
-        }
-        if (files_running()) {                          /* only Esc, which stops it */
-            if (k == 0x29)
-                files_stop();
-            continue;
-        }
-        if (backup_running()) {                         /* only Esc, which stops it */
-            if (k == 0x29 && install_running())
-                install_stop();
-            else if (k == 0x29)
-                backup_stop();
-            continue;
-        }
-        if (k == 0x29 && asking_install)                /* Esc */
-            install_leave();
-        else if (k == 0x29 && restoring)
-            restore_page(0);
-        else if (flying) {                              /* only Esc, which puts the disk back */
-            if (k == 0x29)
-                flying = 0, changed = 1;
-        } else if (first_page() && (k == 0x52 || k == 0x4f))    /* up, right */
-            move(1);
-        else if (first_page() && (k == 0x51 || k == 0x50))      /* down, left */
-            move(-1);
-        else if (k == 0x29 && networking) {
-            config_page();
-            at = 4;
-        } else if (k == 0x29 && configuring)
-            page(0);
-        else if (k == 0x29 && setup)
-            page(0);
-        else if (k == 0x52)                             /* up */
-            move(-1);
-        else if (k == 0x51)                             /* down */
-            move(1);
-        else if (k == 0x28 || k == 0x58 || k == 0x2c)   /* Return, Enter, space */
-            choose();
+        key_down(k, report[0] & 0x22);
     }
     for (int i = 0; i < 8; i++)
         last[i] = report[i];
+}
+
+int menu_remote_key(uint8_t k, int shift)
+{
+    /* the pages that ask before the NAND is written; anything but leaving them, or the other answer */
+    if (restoring == 2 && !(k == 0x29 || k == 0x51 || k == 0x52 || at == 1))
+        return -1;
+    key_down(k, shift);
+    return 0;
 }
 
 /* which of the three keys drawn under the list is at a point, or -1 */
@@ -966,9 +1242,39 @@ static int row_at(int x, int y)
     if (x < LEFT || x >= LEFT + WIDE)
         return -1;
     for (int i = 0; i < count; i++)
-        if (row_y(i) >= 0 && y >= row_y(i) && y < row_y(i) + ROW)
+        if (row_y(i) >= 0 && y >= row_y(i) && y < row_y(i) + ROW &&
+            (!first_page() || i < count - FOOT || (i == count - 1) == (x >= LEFT + WIDE / 2)))
             return i;
     return -1;
+}
+
+/*
+ * A disk was clicked: is it the second of a double click? The first flips to the disk, and the disks move then, so the
+ * second belongs to the disk of the first and not to what is under the pointer by now
+ */
+#define DOUBLE_MS   500
+#define DOUBLE_NEAR 8               /* pixels the pointer may have moved */
+
+static int second_click(void)
+{
+    uint64_t hz, now = counter(&hz);
+    int x = px - click_x, y = py - click_y;
+
+    if (!clicked || (now - clicked) * 1000 / hz > DOUBLE_MS || x < -DOUBLE_NEAR || x > DOUBLE_NEAR || y < -DOUBLE_NEAR ||
+        y > DOUBLE_NEAR || at >= count - FOOT || strcmp(boot_list[at], click_name))
+        return 0;
+    clicked = 0;
+    return 1;
+}
+
+static void first_click(void)
+{
+    uint64_t hz;
+
+    memcpy(click_name, boot_list[at], strlen(boot_list[at]) + 1);
+    click_x = px;
+    click_y = py;
+    clicked = counter(&hz);
 }
 
 void menu_mouse(int buttons, int dx, int dy)
@@ -1002,17 +1308,26 @@ void menu_mouse(int buttons, int dx, int dy)
     py = py < 0 ? 0 : py >= SCREEN_H ? SCREEN_H - 1 : py;
     int click = (buttons & 1) && !held;
     if (first_page()) {                                 /* the disks move when flipped: only a click does that */
-        int cap = key_at(px, py), disk = tray_hit(count, at, lift, px, py);
-        if (click && !flying && cap >= 0) {
+        int cap = key_at(px, py), row = row_at(px, py);
+        int disk = row >= 0 ? row : tray_hit(count, at, lift, px, py);
+        if (click && !flying && second_click()) {
+            choose();
+        } else if (click && !flying && cap >= 0) {
+            clicked = 0;
             if (cap == 2)
                 choose();
             else
-                move(cap == 0 ? 1 : -1);
+                move(cap == 0 ? -1 : 1);
         } else if (click && !flying && disk >= 0) {
-            if (disk == at)
-                choose();
-            else
+            int was = at;
+            if (disk != at)
                 move(disk - at);
+            if (disk < count - FOOT)                    /* a disk: a second click starts it */
+                first_click();
+            else if (disk == was || row >= 0)           /* the cards behind them, and their names under the list */
+                choose();
+        } else if (click) {
+            clicked = 0;
         }
     } else {
         int over = row_at(px, py);
@@ -1039,7 +1354,7 @@ void menu_pad(int pad, uint16_t state)
         return;
     }
     if (pressed)
-        touched();
+        touched(), clicked = 0;
     if (naming) {                                   /* a gamepad cannot type: fire takes the numbered name */
         if (pressed & (PAD_FIRE | PAD_PLAY))
             name_done(1);
@@ -1049,10 +1364,12 @@ void menu_pad(int pad, uint16_t state)
     }
     if (flying)
         return;
+    if (timing && at == TIME_ZONE && (pressed & (PAD_LEFT | PAD_RIGHT)))
+        zone_by(pressed & PAD_RIGHT ? 1 : -1);
     if (pressed & PAD_UP)
-        move(first_page() ? 1 : -1);
+        move(-1);
     if (pressed & PAD_DOWN)
-        move(first_page() ? -1 : 1);
+        move(1);
     if (pressed & (PAD_FIRE | PAD_PLAY))
         choose();
 }
@@ -1137,6 +1454,24 @@ static void key_hints(void)
     }
 }
 
+/* a Wi-Fi network's row: its name as it is written, then how strongly it is heard; faint when it cannot be joined */
+static void draw_network(int i)
+{
+    const h6_wifi_network_t *n = wifi_network(i);
+    char name[WIFI_NAME_MOST + 1];
+    int y = row_y(i), length = (int)strlen(n->ssid);
+    uint32_t ink = i == at ? UNDER : n->security == H6_WIFI_WPA2 ? TEXT : FAINT;
+    int strong = n->signal > -55 ? 4 : n->signal > -65 ? 3 : n->signal > -75 ? 2 : 1;
+
+    memcpy(name, n->ssid, (size_t)length + 1);
+    while (length && screen_text_width(name, 0) > WIDE - 80)
+        name[--length] = 0;
+    screen_text(LEFT + 24, y + 2, name, 0, ink);
+    for (int bar = 0; bar < 4; bar++)
+        screen_fill(LEFT + WIDE - 34 + bar * 6, y + 18 - (bar < strong ? 4 + 3 * bar : 1), 4,
+                    bar < strong ? 4 + 3 * bar : 1, ink);
+}
+
 /* The monitor's own lettering has capitals only, so the password is shown in the other one: to be seen as it is typed,
  * for it cannot be read anywhere later */
 static void draw_password(void)
@@ -1149,10 +1484,22 @@ static void draw_password(void)
     shown[password_length + 1] = 0;
     while (screen_text_width(from, 0) > WIDE - 16)      /* its end, when it is too long */
         from++;
-    scene_line("password for file access", 70, 2, TEXT, 0);
+    static const char *const parts[NETWORK_PARTS + 1] = { "IP address", "netmask", "gateway", "DNS server", "time server (NTP)" };
+    static const char *const hints[NETWORK_PARTS + 1] = { "one your router does not hand out", "usually 255.255.255.0",
+                                                      "your router. Empty: none",
+                                                      "often your router. Empty: none", "empty: off" };
+    int part = typing_password - TYPING_PART;
+    if (part >= 0) {
+        scene_line(parts[part], 70, 2, TEXT, 0);
+    } else if (typing_password == 3) {
+        scene_line("password for Wi-Fi network", 62, 2, TEXT, 0);
+        screen_text(MONITOR_X + (MONITOR_W - screen_text_width(pick_name, 0)) / 2, MONITOR_Y + 80, pick_name, 0, PICKED);
+    } else {
+        scene_line("password for file access", 70, 2, TEXT, 0);
+    }
     screen_fill(LEFT, MONITOR_Y + 105, WIDE, ROW + 4, PICKED);
     screen_text(MONITOR_X + (MONITOR_W - screen_text_width(from, 0)) / 2, MONITOR_Y + 109, from, 0, UNDER);
-    scene_line(*answer ? answer : "at least 8 characters", 150, 2, *answer ? PICKED : FAINT, 0);
+    scene_line(*answer ? answer : part >= 0 ? hints[part] : "at least 8 characters", 150, 2, *answer ? PICKED : FAINT, 0);
     scene_line("Enter: set it", 178, 2, FAINT, 0);
     scene_line("Esc: cancel", 204, 2, FAINT, 0);
 }
@@ -1181,30 +1528,63 @@ static int tray_fill(struct tray_item *item)
     return boot_count;
 }
 
-/* the first page on the monitor: what the disk at the front is */
-static void draw_chosen(void)
+/* small triangles beside a list that has more above, or below */
+static void draw_more(int y, int rows, int above, int below)
 {
-    int system = at < count - FOOT;
-    const char *first = system ? (have_stock && at == 0 ? "as it came" : "an app")
-                        : at == count - 2 ? "default disk" : "back up, restore";
-    const char *second = system ? (have_stock && at == 0 ? "from the NAND" : "from the stick")
-                         : at == count - 2 ? "and countdown" : "export, install";
-    int length = (int)strlen(boot_list[at]);
+    for (int row = 0; row < 8; row++) {
+        if (above)
+            screen_fill(LEFT + 11 - row, y + 8 + row, 2 + 2 * row, 1, FAINT);
+        if (below)
+            screen_fill(LEFT + 11 - row, y + rows * ROW - 10 - row, 2 + 2 * row, 1, FAINT);
+    }
+}
 
-    if (!looked && !apps) {
-        static const char *const wait[] = { "looking   ", "looking.  ", "looking.. ", "looking..." };
+/* the first page on the monitor: the names of the disks in the box, and "Settings" and "Tools" */
+static void draw_names(void)
+{
+    static const char *const wait[] = { "looking   ", "looking.  ", "looking.. ", "looking..." };
+    int systems = count - FOOT;
+
+    if (!systems && !looked) {
         scene_line(wait[dots], 90, 4, PICKED, 0);
         scene_line("for your disks", 144, 2, TEXT, 0);
-        return;
+    } else if (!systems) {
+        scene_line("no disks on the stick", 104, 2, FAINT, 0);
     }
-    scene_line(boot_list[at], length > 16 ? 77 : 70, length > 16 ? 2 : 4, PICKED, 0);
-    scene_line(first, 122, 2, TEXT, 0);
-    scene_line(second, 144, 2, TEXT, 0);
+    for (int i = 0; i < count; i++) {
+        int y = row_y(i), foot = i >= systems, half = WIDE / 2;
+        char name[27];                              /* what fits between the triangles; a longer one is cut */
+        int n = 0;
+
+        if (y < 0)
+            continue;
+        for (; boot_list[i][n] && n < (int)sizeof name - 1; n++)
+            name[n] = boot_list[i][n];
+        name[n] = 0;
+        if (boot_list[i][n])
+            name[n - 1] = name[n - 2] = name[n - 3] = '.';
+        if (i == at)
+            screen_fill(LEFT + (i == count - 1 ? half : 0), y, foot ? half : WIDE, ROW - 2, PICKED);
+        scene_line_at(name, !foot ? 0 : i == count - 1 ? half / 2 : -half / 2, y - MONITOR_Y + 5, 2,
+                      i == at ? UNDER : TEXT, 0);
+    }
+    screen_fill(LEFT, BOOT_FOOT - 4, WIDE, 1, FAINT);
+    draw_more(BOOT_TOP, BOOT_SHOWN, boot_scroll > 0, boot_scroll < systems - BOOT_SHOWN);
     const char *note = *answer ? answer : status;
     if (!*note)
-        note_line(system ? "press enter to boot" : "press enter to open", 196, FAINT);
+        note_line(at >= systems ? "press enter to open" : !looked ? "looking for more disks" : "press enter to boot", 213, FAINT);
     else
-        note_line(note, 196, note != status ? PICKED : FAINT);
+        note_line(note, 213, note != status ? PICKED : FAINT);
+}
+
+static const char *ftp_note(void)
+{
+    static char note[64];
+    char name[48];
+
+    text(name, "ftp://", network_name());
+    text(note, name, ".local  any user");
+    return note;
 }
 
 void menu_draw(void)
@@ -1311,7 +1691,8 @@ void menu_draw(void)
         return;
     }
     if (first_page()) {
-        draw_chosen();
+        follow();
+        draw_names();
         key_hints();
         screen_show(px, py);
         changed = 0;
@@ -1322,21 +1703,23 @@ void menu_draw(void)
             continue;
         if (i == at)
             screen_fill(LEFT, row_y(i), WIDE, ROW - 2, PICKED);
-        scene_line(items[i], row_y(i) - MONITOR_Y + 5, 2, i == at ? UNDER : TEXT, 0);
+        if (picking && i < picks)
+            draw_network(i);
+        else
+            scene_line(items[i], row_y(i) - MONITOR_Y + 5, 2, i == at ? UNDER : TEXT, 0);
     }
-    if (restoring == 1 && count - 1 > LIST_SHOWN) {       /* there are more above, or below */
-        for (int row = 0; row < 8; row++) {
-            if (list_scroll > 0)
-                screen_fill(LEFT + 11 - row, top() + 8 + row, 2 + 2 * row, 1, FAINT);
-            if (list_scroll < count - 1 - LIST_SHOWN)
-                screen_fill(LEFT + 11 - row, top() + LIST_SHOWN * ROW - 10 - row, 2 + 2 * row, 1, FAINT);
-        }
-    }
+    if (listing() && count - 1 > LIST_SHOWN)
+        draw_more(top(), LIST_SHOWN, list_scroll > 0, list_scroll < count - 1 - LIST_SHOWN);
     const char *note = *answer ? answer :
-                       networking ? (network_ftp() && network_up() ? "ftp://a1200.local  any user" : "") :
+                       picking ? (picks || wifi_looking() ? "" : "no networks heard") :
+                       timing ? (at == TIME_ZONE ? "left and right change it" : network_time_note()) :
+                       addressing ? network_part_note() :
+                       networking && *wifi_note() ? wifi_note() :
+                       networking && at == NET_WIFI && wifi_name()[0] ? wifi_name() :
+                       networking ? (network_ftp() && network_up() ? ftp_note() : "") :
                        setup && *files_status() ? files_status() :
                        setup && *backup_status() ? backup_status() : status;
-    note_line(note, setup && !restoring ? JOBS_NOTE : 220, note != status ? PICKED : FAINT);
+    note_line(note, picking ? 213 : setup && !restoring ? JOBS_NOTE : 220, note != status ? PICKED : FAINT);
     if (holding) {                                              /* how long still to hold */
         uint64_t hz, held_for = counter(&hz) - holding;
         int width = (int)((uint64_t)WIDE * held_for / (HOLD_SECONDS * hz));

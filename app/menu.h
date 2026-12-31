@@ -5,6 +5,11 @@
 
 /* input only notes what happened; menu_draw() is called from the main loop when this says so */
 void menu_key(const uint8_t report[8]);
+/*
+ * a key from the network, pressed and let go. -1, and nothing done, where what is asked would write the NAND: that is
+ * for someone at the machine
+ */
+int menu_remote_key(uint8_t k, int shift);
 void menu_mouse(int buttons, int dx, int dy);
 void menu_pad(int pad, uint16_t state);
 void menu_status(const char *text);

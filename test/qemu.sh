@@ -22,7 +22,7 @@ save() { echo "pmemsave 0x50000000 3686400 \"$out/$1.raw\""; sleep 1; }
     save 1-start
     echo "sendkey ret"; sleep 1     # "Trapdoor", first here since there is no stock to offer: not built yet
     save 2-keys
-    echo "sendkey down"; sleep 1
+    echo "sendkey up"; sleep 1
     echo "sendkey ret"; sleep 1     # "Tools"
     echo "mouse_move 0 -40"; sleep 1
     echo "mouse_move 0 100"; sleep 1

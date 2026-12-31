@@ -35,6 +35,25 @@ int console_changed(void)
     return c;
 }
 
+#ifndef NO_LOG
+static unsigned char kept[CONSOLE_LOG];
+static unsigned kept_end;
+
+unsigned console_log_end(void)
+{
+    return kept_end;
+}
+
+unsigned console_log(unsigned from, unsigned char *to)
+{
+    unsigned first = kept_end > CONSOLE_LOG ? kept_end - CONSOLE_LOG : 0, n = 0;
+
+    for (unsigned i = from > first ? from : first; i < kept_end; i++)
+        to[n++] = kept[i % CONSOLE_LOG];
+    return n;
+}
+#endif
+
 static void new_line(void)
 {
     newest = (newest + 1) % CONSOLE_ROWS;
@@ -44,6 +63,9 @@ static void new_line(void)
 static void put(char c)
 {
     changed = 1;
+#ifndef NO_LOG
+    kept[kept_end++ % CONSOLE_LOG] = (unsigned char)c;
+#endif
     if (c == '\n') {
         serial_put('\r');
         serial_put(c);

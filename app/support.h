@@ -9,4 +9,6 @@ static inline void wr32le(uintptr_t a, uint32_t v) { __asm__ volatile("dsb st");
 
 
 void kprintf(const char *format, ...);
+/* main.c: restart the machine, which comes back to the menu. Nothing may be writing the stick */
+void machine_restart(void);
 #endif

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Drive ftpserver (test/ftp.c) with ftplib, curl and bare sockets, on one FAT32 or exFAT image. See ftp.sh"""
 
-import ftplib, hashlib, io, os, random, shutil, signal, socket, struct, subprocess, sys, time
+import ftplib, hashlib, io, os, random, shutil, signal, socket, struct, subprocess, sys, threading, time
 
-KIND, PART = sys.argv[2:4]         # PART: 'cuts0' and 'cuts1', each half of the power cuts, or 'rest'
+KIND, PART = sys.argv[2:4]         # PART: 'cuts0' and 'cuts1', each half of the power cuts, 'two', 'twocuts' or 'rest'
 OUT = '%s/%s-%s' % (sys.argv[1], KIND, PART)
 SERVER = sys.argv[1] + '/ftpserver'
 os.makedirs(OUT, exist_ok=True)
@@ -161,10 +161,10 @@ def basics(img, cluster):
     check(f.pwd() == '/', 'pwd')
     check('UNIX' in f.sendcmd('SYST'), 'syst')
     check('MLST' in f.sendcmd('FEAT'), 'feat')
-    check(names(f) == ['bin', 'floppies', 'harddrives', 'shared'], 'root: %s' % names(f))
+    check(sorted(names(f)) == ['bin', 'floppies', 'harddrives', 'outside', 'secret.txt', 'shared', 'trapdoor'], 'root: %s' % names(f))
     lines = []
     f.retrlines('LIST', lines.append)
-    check(len(lines) == 4 and all(l.startswith('d') for l in lines), 'LIST %s' % lines)
+    check(len(lines) == 7 and sum(l.startswith('d') for l in lines) == 6, 'LIST %s' % lines)
     lines = []
     f.retrlines('LIST -la floppies', lines.append)
     check(lines == [], 'LIST with options of an empty folder %s' % lines)
@@ -475,28 +475,42 @@ def full(img, cluster):
 
 def traversal(img):
     f = connect()
-    for path in ['..', '../..', '/..', '../outside', '/../outside', 'floppies/../../outside', './/..//..//outside',
-                 '..\\outside', 'floppies\\..\\..\\outside']:
-        try:
-            f.cwd(path)
-        except ftplib.error_perm:
-            pass
-        check(f.pwd() in ('/',), 'CWD %s went to %s' % (path, f.pwd()))
-    for path in ['../secret.txt', '../../secret.txt', '/../secret.txt', 'floppies/../../secret.txt',
-                 '..\\secret.txt', '../outside/secret.txt', '%2e%2e/secret.txt', '.../secret.txt',
-                 'bin/.. /secret.txt', 'shared/../../secret.txt']:
+    # the whole stick is served: ".." stops at its top, however it is written
+    for path, where in [('..', '/'), ('../..', '/'), ('/..', '/'), ('../outside', '/outside'), ('/../outside', '/outside'),
+                        ('floppies/../../outside', '/outside'), ('.//..//..//outside', '/outside'), ('../outside/..', '/')]:
+        f.cwd('/')
+        f.cwd(path)
+        check(f.pwd() == where, 'CWD %s went to %s' % (path, f.pwd()))
+    f.cwd('/')
+    for path in ['../secret.txt', '/../secret.txt', 'floppies/../../secret.txt', 'shared/../../secret.txt']:
+        check(get(f, path) == b'at the top!\n', 'RETR ' + path)
+    for path in ['..\\outside', 'floppies\\..\\..\\outside']:
+        refused('CWD ' + path, lambda: f.cwd(path))
+    for path in ['..\\secret.txt', '%2e%2e/secret.txt', '.../secret.txt', 'bin/.. /secret.txt']:
         refused('RETR ' + path, lambda: get(f, path))
         refused('DELE ' + path, lambda: f.delete(path))
         refused('RNFR ' + path, lambda: f.rename(path, 'stolen'))
         refused('SIZE ' + path, lambda: f.size(path))
+    # the top itself, and the folder the machine starts from; what is in that one can be changed
+    for path in ['/', '..', 'trapdoor', 'TRAPDOOR', '/trapdoor/']:
+        refused('RMD ' + path, lambda: f.rmd(path), 550)
+        refused('RNFR ' + path, lambda: f.rename(path, 'moved'), 550)
+    put(f, 'trapdoor/in.txt', b'in')
+    f.mkd('trapdoor/sub')
+    f.rename('trapdoor/sub', 'Amiga')
+    put(f, 'Amiga/Disk.adf', b'disk')
+    check('Amiga' in names(f) and get(f, '/amiga/disk.adf') == b'disk', 'a folder at the top')
+    f.delete('Amiga/Disk.adf')
+    f.rmd('Amiga')
+    f.delete('trapdoor/in.txt')
     # ".." can only ever stop at the top
     put(f, '../../../landed.txt', b'here')
-    check('landed.txt' in names(f), 'landed inside trapdoor')
+    check('landed.txt' in names(f), 'landed at the top')
     f.delete('landed.txt')
-    check('secret.txt' not in str(names(f)) and 'outside' not in str(names(f)), 'root list')
+    check('secret.txt' in names(f) and 'outside' in names(f) and 'trapdoor' in names(f), 'root list')
     lines = []
     f.retrlines('NLST ../..', lines.append)
-    check('outside' not in lines, 'NLST above')
+    check(any('outside' in x for x in lines), 'NLST above is the top')
     refused('NUL in a line', lambda: f.sendcmd('DELE a\x00b'), 502)
     # a short alias is not the file
     put(f, 'floppies/A long file name.adf', b'long')
@@ -533,10 +547,12 @@ def guards(img):
     f.close()
     f = connect()
 
-    # one client at a time
+    # two clients at a time
+    second = connect()
     s = socket.create_connection(('127.0.0.1', PORT), timeout=10)
-    check(s.recv(100).startswith(b'421'), 'second client')
+    check(s.recv(100).startswith(b'421'), 'third client')
     s.close()
+    second.quit()
     # the data port answers only the control connection's address
     f.voidcmd('TYPE I')
     host, port = ftplib.parse227(f.sendcmd('PASV'))
@@ -591,6 +607,301 @@ def swapped(img):
     server = Server(img)
 
 
+def reply_of(f):
+    """the next whole reply and its lines, refused or not"""
+    text = f.getmultiline()
+    return text[:3], text
+
+
+def two(img):
+    """two connections at once"""
+    a, b = connect(), connect()
+    old, new, other = os.urandom(900000), os.urandom(700000), os.urandom(400000)
+    put(a, 'floppies/old.adf', old)
+    s = socket.create_connection(('127.0.0.1', PORT), timeout=10)
+    check(s.recv(100).startswith(b'421 Two'), 'a third is turned away')
+    s.close()
+
+    # one uploads: the other lists, downloads and changes folder meanwhile
+    up = raw_upload(a, 'floppies/new.adf', new[:300000])
+    check('old.adf' in names(b, 'floppies') and 'new.adf' not in names(b, 'floppies'), 'a list during an upload')
+    check(get(b, 'floppies/old.adf') == old, 'a download during an upload')
+    b.cwd('floppies')
+    check(b.size('old.adf') == len(old), 'SIZE during an upload')
+    b.cwd('/')
+    # its own upload waits, and is told so
+    b.voidcmd('TYPE I')
+    host, port = b.makepasv()
+    data = socket.create_connection((host, port), timeout=20)
+    began = time.time()
+    b.putcmd('STOR floppies/other.adf')
+    line = b.getline()
+    check(line.startswith('150-') and 3 < time.time() - began < 6, 'told to wait: %r after %.1f' % (line, time.time() - began))
+    line = b.getline()
+    check(line.startswith('150-'), 'and again: %r' % line)
+    up.sendall(new[300000:])
+    up.close()
+    check(reply_of(a)[0] == '226', 'the first upload is saved')
+    line = b.getline()
+    while line.startswith('150-'):
+        line = b.getline()
+    check(line.startswith('150 '), 'its turn: %r' % line)
+    data.sendall(other)
+    data.close()
+    check(reply_of(b)[0] == '226', 'the second upload is saved')
+    check(get(a, 'floppies/new.adf') == new and get(a, 'floppies/other.adf') == other, 'both are whole')
+
+    # a bad name is refused at once, with one reply, and so is one with no data connection asked for
+    up = raw_upload(a, 'floppies/slow.adf', b'x' * 50000)
+    began = time.time()
+    b.makepasv()
+    refused('a bad path', lambda: b.sendcmd('STOR a\\b'), 553)
+    refused('no PASV', lambda: b.sendcmd('STOR c.adf'), 425)
+    check(time.time() - began < 2, 'at once')
+    # one that is found out only when its turn comes: the reply that was begun is ended first
+    b.makepasv()
+    b.putcmd('STOR bin')
+    time.sleep(4.5)
+    # what is being replaced is not to be read
+    up.close()
+    check(reply_of(a)[0] == '226', 'slow saved')
+    code, text = reply_of(b)
+    check(code == '150' and text.splitlines()[-1].startswith('150 '), 'the begun reply is ended: %r' % text)
+    check(reply_of(b)[0] == '550', 'and the folder refused')
+    up = raw_upload(a, 'floppies/old.adf', b'y' * 50000)
+    refused('RETR of a file being replaced', lambda: get(b, 'floppies/OLD.adf'), 450)
+
+    # a new folder waits, and is made when the upload has ended
+    b.putcmd('MKD shared/made')
+    time.sleep(1)
+    up.close()
+    check(reply_of(a)[0] == '226' and reply_of(b)[0] == '257', 'the folder is made after the upload')
+    # and is refused when that takes too long, for a client gives up after 20 seconds
+    up = raw_upload(a, 'floppies/slow.adf', b'z' * 50000)
+    began = time.time()
+    refused('MKD for 15 s', lambda: b.mkd('shared/made2'), 450)
+    check(14 < time.time() - began < 18, 'after %.1f s' % (time.time() - began))
+    # the uploader goes without a word: nothing is saved, and whoever waits gets the turn
+    b.putcmd('DELE floppies/other.adf')
+    time.sleep(0.3)
+    a.sock.close()
+    a.file.close()
+    up.close()
+    check(reply_of(b)[0] == '250', 'DELE after the uploader has gone')
+    check(get(b, 'floppies/slow.adf') == b'x' * 50000, 'its half file is not there')
+    a = connect()
+
+    # stopped at the machine: only the uploader is told, the other's upload goes on
+    up = raw_upload(a, 'floppies/esc.adf', b'e' * 40000)
+    b.voidcmd('TYPE I')
+    data = socket.create_connection(b.makepasv(), timeout=20)
+    b.putcmd('STOR floppies/next.adf')
+    time.sleep(0.5)
+    server.p.send_signal(signal.SIGHUP)
+    data.sendall(b'n' * 60000)
+    try:
+        up.sendall(b'e' * 40000)
+        up.close()
+    except OSError:
+        pass
+    code, text = reply_of(a)
+    if code == '150':
+        code, text = reply_of(a)
+    check(code == '451', 'stopped: %r' % text)
+    data.close()
+    code, text = reply_of(b)
+    if code == '150':
+        code, text = reply_of(b)
+    check(code == '226', 'the other is saved: %r' % text)
+    check('esc.adf' not in names(a, 'floppies') and get(a, 'floppies/next.adf') == b'n' * 60000, 'and only that one')
+
+    # what one is downloading or listing the other cannot change
+    big = os.urandom(6000000)
+    put(a, 'floppies/big.adf', big)
+    b.voidcmd('TYPE I')
+    data = b.transfercmd('RETR floppies/big.adf')
+    got = data.recv(1000)
+    refused('replaced under a download', lambda: put(a, 'floppies/big.adf', b'1'), 450)
+    refused('deleted under a download', lambda: a.delete('floppies/BIG.adf'), 450)
+    refused('renamed under a download', lambda: a.rename('floppies/big.adf', 'floppies/big2.adf'), 450)
+    refused('its folder renamed', lambda: a.rename('floppies', 'floppies2'), 450)
+    put(a, 'floppies/beside.adf', b'beside')
+    a.delete('floppies/beside.adf')
+    data.settimeout(20)
+    while True:
+        d = data.recv(65536)
+        if not d:
+            break
+        got += d
+    data.close()
+    check(reply_of(b)[0] == '226' and got == big, 'the download is whole')
+    a.rename('floppies/big.adf', 'floppies/big2.adf')
+    a.delete('floppies/big2.adf')
+    a.mkd('shared/listed')
+    b.sendcmd('EPSV')
+    b.sendcmd('LIST shared/listed')             # with no data connection it stays open
+    refused('RMD under a listing', lambda: a.rmd('shared/listed'), 450)
+    refused('the listing given up', lambda: b.sendcmd('ABOR'), 426)
+    check(reply_of(b)[0] == '226', 'ABOR')
+    a.rmd('shared/listed')
+
+    # both download the same file; each has its own data port
+    put(a, 'floppies/same.adf', new)
+    pa, pb = a.makepasv(), b.makepasv()
+    check(pa[1] != pb[1], 'data ports %s and %s' % (pa[1], pb[1]))
+    res = {}
+    t = [threading.Thread(target=lambda k, f: res.update({k: get(f, 'floppies/same.adf')}), args=x) for x in ((0, a), (1, b))]
+    [x.start() for x in t]
+    [x.join(60) for x in t]
+    check(res.get(0) == new and res.get(1) == new, 'the same file twice at once')
+
+    # a wait of more than the 5 minutes a quiet client gets: here the uploader stalls, and the turn comes
+    up = raw_upload(b, 'floppies/slow.adf', b'w' * 50000)
+    a.voidcmd('TYPE I')
+    data = socket.create_connection(a.makepasv(), timeout=20)
+    a.putcmd('STOR floppies/late.adf')
+    line = a.getline()
+    check(line.startswith('150-'), 'waiting: %r' % line)
+    server.p.send_signal(signal.SIGUSR1)
+    line = a.getline()
+    while line.startswith('150-'):
+        line = a.getline()
+    check(line.startswith('150 '), 'still there after a long wait: %r' % line)
+    data.sendall(b'late')
+    data.close()
+    check(reply_of(a)[0] == '226' and get(a, 'floppies/late.adf') == b'late', 'and saved')
+    check(reply_of(b)[0].startswith('4'), 'the one that stalled is told')
+    up.close()
+    a.close()
+    b.close()
+    time.sleep(0.3)
+    stress(20)
+
+
+def stress(seconds):
+    """two clients that do anything, each checked against what it did; the other's turn is waited for as FileZilla does"""
+    wrong = []
+
+    def client(k):
+        rng = random.Random(k * 77 + 5)
+        f = connect()
+        mine, folder, done = {}, 'shared/s%d' % k, 0
+
+        def again(call):
+            for _ in range(20):
+                try:
+                    return call()
+                except ftplib.error_temp as e:
+                    if not str(e).startswith('450'):
+                        raise
+                    time.sleep(0.05)
+            raise RuntimeError('always 450')
+        try:
+            again(lambda: f.mkd(folder))
+            end = time.time() + seconds
+            while time.time() < end:
+                name, what = 'f%d' % rng.randrange(8), rng.random()
+                if what < 0.4:
+                    d = rng.randbytes(rng.choice([0, 1, 511, 4096, 30000, 200000]))
+                    again(lambda: put(f, folder + '/' + name, d))
+                    mine[name] = d
+                elif what < 0.7 and name in mine:
+                    if get(f, folder + '/' + name) != mine[name]:
+                        wrong.append('%s/%s is not what was sent' % (folder, name))
+                elif what < 0.8 and name in mine:
+                    again(lambda: f.delete(folder + '/' + name))
+                    del mine[name]
+                elif what < 0.9 and name in mine and name + 'r' not in mine:
+                    again(lambda: f.rename(folder + '/' + name, folder + '/' + name + 'r'))
+                    mine[name + 'r'] = mine.pop(name)
+                    again(lambda: f.delete(folder + '/' + name + 'r'))
+                    del mine[name + 'r']
+                elif [os.path.basename(x) for x in names(f, folder)] != sorted(mine):
+                    wrong.append('%s: %s, wanted %s' % (folder, names(f, folder), sorted(mine)))
+                done += 1
+            for name in list(mine):
+                if get(f, folder + '/' + name) != mine[name]:
+                    wrong.append('%s/%s at the end' % (folder, name))
+                again(lambda: f.delete(folder + '/' + name))
+            again(lambda: f.rmd(folder))
+            f.quit()
+            if done < 15:           # an upload takes half a second to be confirmed, and they go one at a time
+                wrong.append('only %d steps' % done)
+        except Exception as e:
+            wrong.append('%s stopped by %r' % (folder, e))
+    t = [threading.Thread(target=client, args=(k,)) for k in (0, 1)]
+    [x.start() for x in t]
+    [x.join(seconds + 60) for x in t]
+    check(not wrong, 'stress: %s' % wrong[:5])
+
+
+def two_cuts(img):
+    """the power goes while one uploads and the other downloads, lists or waits with a change of its own"""
+    global server
+    old, new, keep = emu68(5, 200000), emu68(6, 250000), os.urandom(500000)
+    f = connect()
+    put(f, 'bin/Emu68.img', old)
+    put(f, 'floppies/keep.adf', keep)
+    put(f, 'floppies/gone.adf', b'gone' * 9000)
+    f.quit()
+    server.stop()
+    start = open(img, 'rb').read()
+    seen = set()
+    for cut in [0, 2, 9, 100, 300, 480, 484, 486, 488, 490, 492, 494, 496, 498, 500, 503, 506, 510, 516, 525, 540, 100000]:
+        open(img, 'wb').write(start)
+        server = Server(img, env={'FTPCUT': str(cut)})
+
+        def reads():
+            try:
+                g = connect()
+                while True:
+                    if get(g, 'floppies/keep.adf') != keep:
+                        check(False, 'cut %d: a wrong download' % cut)
+                    names(g, 'floppies')
+            except Exception:
+                pass
+
+        def writes():
+            try:
+                g = connect()
+                put(g, 'bin/Emu68.img', new)
+                g.quit()
+            except ftplib.all_errors:
+                pass
+
+        def deletes():
+            try:
+                g = connect()
+                time.sleep(0.02)
+                g.delete('floppies/gone.adf')
+                g.quit()
+            except ftplib.all_errors:
+                pass
+        t = [threading.Thread(target=x) for x in (writes, reads if cut % 4 else deletes)]
+        [x.start() for x in t]
+        t[0].join(30)
+        if not cut % 4:
+            t[1].join(30)
+        server.stop()
+        t[1].join(30)
+        server = Server(img)
+        f = connect()
+        got = get(f, 'bin/Emu68.img')
+        check(got in (old, new), 'cut %d: the image is neither' % cut)
+        seen.add(got == new)
+        check(get(f, 'floppies/keep.adf') == keep, 'cut %d: another file' % cut)
+        if 'floppies/gone.adf' in str(names(f, 'floppies')) or 'gone.adf' in str(names(f, 'floppies')):
+            check(get(f, 'floppies/gone.adf') == b'gone' * 9000, 'cut %d: a file half deleted' % cut)
+        f.quit()
+        server.stop()
+        code, text = fsck(img, lost_allowed=True)
+        for bad in ('share clusters', 'circular', 'Contains a free cluster', 'corrupted'):
+            check(bad not in text, 'cut %d: fsck %s' % (cut, text[-1500:]))
+    check(len(seen) == 2, 'cuts on both sides')
+    open(img, 'wb').write(start)
+    server = Server(img)
+
+
 def lockout(img):
     global server
     server.stop()
@@ -629,8 +940,9 @@ for kind, size, cluster in [('fat32', 64, 512), ('fat32b', 300, 4096), ('exfat',
     for name, test in [('basics', lambda: basics(img, cluster)), ('large', lambda: large(img)),
                        ('interrupted', lambda: interrupted(img)), ('power cut', lambda: power_cut(img)),
                        ('full', lambda: full(img, cluster)), ('traversal', lambda: traversal(img)),
-                       ('guards', lambda: guards(img)), ('swapped', lambda: swapped(img)), ('lockout', lambda: lockout(img))]:
-        if (name == 'power cut') != (PART != 'rest'):
+                       ('guards', lambda: guards(img)), ('swapped', lambda: swapped(img)), ('lockout', lambda: lockout(img)),
+                       ('two', lambda: two(img)), ('two cuts', lambda: two_cuts(img))]:
+        if {'power cut': 'cuts', 'two': 'two', 'two cuts': 'twocuts'}.get(name, 'rest') != PART.rstrip('01'):
             continue
         label = '%s %s' % (kind, name)
         print(label, flush=True)
@@ -642,7 +954,7 @@ for kind, size, cluster in [('fat32', 64, 512), ('fat32b', 300, 4096), ('exfat',
             check(False, 'stopped by %r' % e)
             server.stop()
             server = Server(img)
-        if name != 'power cut':
+        if name not in ('power cut', 'two cuts'):
             fsck(img)
     server.stop()
     with open(img, 'rb') as g:

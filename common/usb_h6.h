@@ -32,6 +32,7 @@ uint32_t usb_h6_disk_number(void);
 int usb_h6_wifi_present(void);
 /* 0 with none; another number each time one has been set up */
 uint32_t usb_h6_wifi_generation(void);
+int usb_h6_wifi_chip(void);             /* H6_WIFI_8188EU or H6_WIFI_8188CUS */
 int usb_h6_wifi_reg(void *ctx, int write, uint16_t addr, void *buf, int len);
 void usb_h6_wifi_wait(void *ctx, uint32_t us);
 int usb_h6_wifi_out_pipes(void);
@@ -74,7 +75,9 @@ void usb_h6_power_on(void);
 void usb_h6_halt(void);
 void usb_h6_power_off(void);
 
-/* provided by the user of the driver, called from usb_h6_poll() */
+/* provided by the user of the driver, called before each piece of a read or write of the stick */
+void usb_h6_disk_used(void);
+/* and these from usb_h6_poll() */
 void usb_h6_mouse(int buttons, int dx, int dy);
 void usb_h6_keyboard(const uint8_t report[8]);
 /* pad: 0 and up, in the order found; state: all that it holds down now (PAD_* of pad_h6.h) */

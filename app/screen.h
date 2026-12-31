@@ -21,4 +21,6 @@ int screen_text_width(const char *t, int bold);
 void screen_text(int x, int y, const char *t, int bold, uint32_t ink);
 /* the mouse pointer is drawn over the picture as it is shown; -1 for none */
 void screen_show(int pointer_x, int pointer_y);
+/* goes up each time the picture has been shown */
+uint32_t screen_count(void);
 #endif

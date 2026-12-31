@@ -8,9 +8,10 @@ stays on the machine and still starts.
 ## What it does
 
 The first screen is a desk with a box of floppy disks, one for each thing that can be started: **The A1200** (stock)
-and the apps on the USB stick ([docs/apps.md](docs/apps.md)). **Settings** ([docs/prefs.md](docs/prefs.md),
-with the network and FTP: [docs/network.md](docs/network.md)) and
-**Tools** are the dividers at the back.
+and the apps on the USB stick ([docs/apps.md](docs/apps.md)). Their names are a list on the monitor: pick one with the
+arrows, a gamepad or a click, and its disk comes to the front of the box. Enter, fire or a double click starts it.
+**Settings** ([docs/prefs.md](docs/prefs.md), with the network and FTP: [docs/network.md](docs/network.md)) and
+**Tools** are under the list, and the dividers at the back of the box.
 
 | Under Tools | |
 |---|---|
@@ -31,6 +32,7 @@ Once installed, the machine starts from the files on the stick. With no stick, t
 | `common/nand/` | page decoding and error correction, from trapdoor-linux's `kernel/nand/ftl` |
 | `common/stick/` | FAT32 and exFAT reading and writing, from BareMetal1200 |
 | `common/net/` | the network: lwIP, sockets, the FTP server and the password, from BareMetal1200 at `5857e6c` |
+| `common/wifi/` | the Realtek Wi-Fi driver and WPA2, from BareMetal1200 at `5857e6c` |
 | `boot/` | boot loader ([boot/README.md](boot/README.md)), from [trapdoor-linux](https://github.com/TrapdoorWorks/trapdoor-linux) at `8204f74` |
 | `pc/` | what starts it from a PC |
 | `stock-fel/` | starts stock from a PC, without its boot0 |
@@ -44,9 +46,10 @@ Once installed, the machine starts from the files on the stick. With no stick, t
     boot/build.sh work      # the boot loaders, and the stick's trapdoor/boot/ in work/boot/out/stick
     test/qemu.sh            # the menu in QEMU, with pictures of it
     test/ftp.sh             # the FTP server on a PC, on images of sticks
-    test/network.sh         # the network and its settings page in QEMU
+    test/wifi.sh            # the Wi-Fi driver and WPA2 on a PC
+    test/network.sh         # the network, Wi-Fi and their settings page in QEMU
 
-`.github/workflows/build.yml` does the first two on GitHub, runs the tests that need no stock dump, and keeps the
+`.github/workflows/build.yml` does the first two on GitHub, adds the Wi-Fi firmware to the download, runs the tests that need no stock dump, and keeps the
 results with the run.
 
 To release, run the **release** workflow from the Actions tab: choose major, minor or build, or type a version. It builds,

@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>trapdoor</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: dark; --back: #15141b; --panel: #211f2a; --line: #3a3746; --text: #ece9f2; --faint: #a7a1b5; --pick: #ffaa22; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--back); color: var(--text); font: 16px/1.45 system-ui, sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+h1 { font-size: 1.3rem; margin: 0; color: var(--pick); letter-spacing: .04em; }
+#state { color: var(--faint); }
+#screen { position: relative; aspect-ratio: 16 / 9; background: #000; border: 2px solid var(--line); border-radius: 8px; overflow: hidden; }
+#screen:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid var(--pick); outline-offset: 2px; }
+#screen img { width: 100%; height: 100%; display: block; }
+#cover { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 16px; background: #000c; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+.gap { flex: 1; }
+button { font: inherit; min-width: 52px; min-height: 44px; padding: 0 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+button:hover { border-color: var(--pick); }
+button:active { background: var(--line); }
+button:disabled { opacity: .45; cursor: default; }
+.hint, #said { color: var(--faint); margin: 0; font-size: .9rem; }
+#said { min-height: 1.4em; color: var(--pick); }
+pre { margin: 0; height: 260px; overflow: auto; padding: 10px; background: #000; border: 1px solid var(--line); border-radius: 8px; font: 13px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+h2 { font-size: 1rem; margin: 0 0 6px; }
+form { max-width: 360px; display: grid; gap: 10px; }
+input { font: inherit; padding: 10px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+</style>
+<main>
+<header><h1>trapdoor</h1><span id="state" role="status"></span></header>
+<form id="door">
+  <label for="password">Password (the one for FTP)</label>
+  <input id="password" type="password" autocomplete="current-password" required>
+  <button>Open</button>
+</form>
+<div id="inside" hidden style="display:grid;gap:14px">
+  <div id="screen" tabindex="0" aria-label="The A1200's screen. Keys typed here go to its menu">
+    <img id="picture" alt="" hidden>
+    <div id="cover">Fetching the picture...</div>
+  </div>
+  <div class="row" id="keys">
+    <button data-key="up" aria-label="Up">&#9650;</button><button data-key="down" aria-label="Down">&#9660;</button>
+    <button data-key="enter">Enter</button><button data-key="esc">Esc</button>
+    <span class="gap"></span>
+    <button data-key="power">Power button</button><button id="restart">Restart</button>
+  </div>
+  <p id="said" role="status"></p>
+  <p class="hint">Click or tap the picture to use your own keyboard. Install, Remove and Restore have to be confirmed at the A1200.</p>
+  <section><h2>Log</h2><pre id="log" tabindex="0"></pre></section>
+</div>
+<noscript>This page needs JavaScript.</noscript>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let password = sessionStorage.getItem("password") || "", open = false, picture = -1, logEnd = 0, up = 0;
+let waiting = [], pressing = false, url = "", away = 0, turn = Promise.resolve();
+
+/* one call at a time, as the A1200 answers one at a time */
+function call(method, path) {
+  const next = turn.then(async () => {
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), path === "/v1/info" ? 6000 : 20000);
+    try {
+      const r = await fetch(path, { method, headers: { "X-Password": password }, signal: stop.signal, cache: "no-store" });
+      const body = await r.blob();
+      if (r.status === 403) {
+        const why = JSON.parse(await body.text()).errors[0];
+        close_(why);
+        throw new Error(why);
+      }
+      return { ok: r.ok, body, end: r.headers.get("X-Log-End") };
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+  turn = next.catch(() => {});
+  return next;
+}
+const why = async r => { try { return JSON.parse(await r.body.text()).errors[0] || ""; } catch { return "that did not work"; } };
+
+function close_(text) {
+  open = false;
+  password = "";
+  sessionStorage.removeItem("password");
+  $("inside").hidden = true;
+  $("door").hidden = false;
+  $("state").textContent = text;
+}
+
+function cover(text) {
+  $("cover").hidden = !text;
+  $("cover").textContent = text;
+}
+
+async function look() {
+  const r = await call("GET", "/v1/info");
+  if (!r.ok) throw new Error(await why(r));
+  const i = JSON.parse(await r.body.text());
+  if (i.uptime_ms < up || i.log_end < logEnd) {          /* it has started again */
+    logEnd = 0;
+    picture = -1;
+    $("log").textContent = "";
+  }
+  up = i.uptime_ms;
+  away = 0;
+  $("state").textContent = i.address + ", version " + i.build + (i.receiving ? ", a file is arriving" : i.busy ? ", working" : "");
+  for (const b of document.querySelectorAll("[data-key]")) b.disabled = !i.menu && b.dataset.key !== "power";
+  $("restart").disabled = false;
+  if (!i.screen) cover("There is no picture");
+  else if (!i.menu) cover("Waiting for the power button");
+  else if (i.picture !== picture) {
+    const s = await call("GET", "/v1/screen");
+    if (s.ok) {
+      const old = url;
+      url = URL.createObjectURL(s.body);
+      $("picture").src = url;
+      $("picture").hidden = false;
+      if (old) URL.revokeObjectURL(old);
+      picture = i.picture;
+      cover("");
+    }
+  } else cover("");
+  if (i.log_end !== logEnd) {
+    const l = await call("GET", "/v1/log?from=" + logEnd), box = $("log");
+    if (l.ok) {
+      const low = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+      box.append(await l.body.text());
+      if (box.textContent.length > 200000) box.textContent = box.textContent.slice(-100000);
+      logEnd = Number(l.end);
+      if (low) box.scrollTop = box.scrollHeight;
+    }
+  }
+}
+
+async function watch() {
+  while (open) {
+    try {
+      await look();
+    } catch (e) {
+      if (!open) return;
+      if (++away > 1) cover("The A1200 does not answer. Trying again...");
+      for (const b of document.querySelectorAll("#keys button")) b.disabled = true;
+    }
+    for (let i = 0; i < 10 && open && !pressing; i++) await new Promise(r => setTimeout(r, document.hidden ? 1000 : 100));
+    while (pressing) await new Promise(r => setTimeout(r, 50));
+  }
+}
+
+async function press(key) {
+  waiting.push(key);
+  if (pressing) return;
+  pressing = true;
+  try {
+    while (waiting.length) {
+      const r = await call("PUT", "/v1/keys/" + waiting.splice(0, 15).join(","));
+      $("said").textContent = r.ok ? "" : await why(r);
+      if (!r.ok) waiting = [];
+    }
+  } catch {
+    waiting = [];
+  }
+  pressing = false;
+}
+
+$("door").onsubmit = async e => {
+  e.preventDefault();
+  password = $("password").value;
+  $("password").value = "";
+  enter();
+};
+async function enter() {
+  $("state").textContent = "asking...";
+  try {
+    const r = await call("GET", "/v1/info");
+    if (!r.ok) throw new Error(await why(r));
+  } catch (e) {
+    if (password) $("state").textContent = "The A1200 does not answer";
+    return;
+  }
+  sessionStorage.setItem("password", password);
+  $("door").hidden = true;
+  $("inside").hidden = false;
+  open = true;
+  logEnd = up = 0;
+  picture = -1;
+  $("log").textContent = "";
+  watch();
+}
+$("keys").onclick = e => { if (e.target.dataset.key) press(e.target.dataset.key); };
+$("screen").onkeydown = e => {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const named = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "enter", Escape: "esc",
+                  Backspace: "backspace", " ": "space", "-": "minus", "_": "shift-minus", ".": "dot" };
+  const k = named[e.key] || (/^[a-z0-9]$/.test(e.key) ? e.key : /^[A-Z]$/.test(e.key) ? "shift-" + e.key.toLowerCase() : "");
+  if (!k) return;                                         /* Tab goes on to the buttons */
+  e.preventDefault();
+  press(k);
+};
+$("restart").onclick = async () => {
+  if (!confirm("Restart the A1200? It comes back to trapdoor's menu in under a minute.")) return;
+  try {
+    const r = await call("PUT", "/v1/restart");
+    $("said").textContent = r.ok ? "" : await why(r);
+    if (r.ok) {
+      cover("Restarting...");
+      for (const b of document.querySelectorAll("#keys button")) b.disabled = true;
+    }
+  } catch {}
+};
+if (password) enter();
+</script>
+</html>

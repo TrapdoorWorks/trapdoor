@@ -4,9 +4,11 @@
  * set up, turns the caches on, starts USB and runs the menu.
  */
 #include <stddef.h>
+#include "drive_light.h"
 #include "apps.h"
 #include "launch.h"
 #include "network.h"
+#include "wifi.h"
 #include "prefs.h"
 #include "share_h6.h"
 #include "write_h6.h"
@@ -142,6 +144,24 @@ void usb_h6_changed(void)
     since = ticks(&hz);
     blink(2);
 }
+
+static drive_light_t drive;
+static int handed_over;         /* the lights are the next program's */
+
+/* from inside the USB driver, as a long job may not come back to power_light() for a while */
+void usb_h6_disk_used(void)
+{
+    uint64_t hz, now = ticks(&hz);
+
+    drive_light_used(&drive, now, hz);
+    if (handed_over || backup_running() || files_running())     /* those flicker it themselves */
+        return;
+    uint32_t v = rd32le(PL_DATA), want = drive_light_on(&drive, now, hz) ? v | PL_HDD : v & ~PL_HDD;
+    if (v != want)
+        wr32le(PL_DATA, want);
+}
+#else
+void usb_h6_disk_used(void) { }
 #endif
 
 #ifndef QEMU
@@ -246,7 +266,8 @@ static void power_light(void)
     else
         want |= v & PL_FLOPPY;          /* flashing: the other core's */
     blink(menu_on() || button_ready ? 0 : 2);
-    if ((backup_running() || files_running()) && (++beat & 1))       /* one flicker a step: still alive */
+    if (backup_running() || files_running() ? ++beat & 1        /* one flicker a step: still alive */
+                                            : (uint32_t)drive_light_on(&drive, now, hz))
         want |= PL_HDD;
     if (v != want)
         wr32le(PL_DATA, want);
@@ -276,7 +297,8 @@ static void apps_step(int again)
     static struct prefs prefs;
     int read = 0;
     static char net_text[NETWORK_TEXT];
-    int32_t net_length = 0;
+    static uint8_t wifi_file[WIFI_TEXT];
+    int32_t net_length = 0, wifi_length = 0;
     if (have && !share_open(stick_read)) {
         static char text[PREFS_TEXT];
         share_entry_t root, file;
@@ -291,8 +313,11 @@ static void apps_step(int again)
         }
         if (share_lookup(&root, NETWORK_FILE, &file) == 1 && !file.directory)
             net_length = share_read(&file, 0, net_text, sizeof net_text);
+        if (share_lookup(&root, WIFI_FILE, &file) == 1 && !file.directory)
+            wifi_length = share_read(&file, 0, wifi_file, sizeof wifi_file);
     }
     network_stick(net_text, net_length > 0 ? (uint32_t)net_length : 0, have);
+    wifi_stick(wifi_file, wifi_length > 0 ? (uint32_t)wifi_length : 0, have);
     menu_prefs(read ? &prefs : 0, have);
 #ifndef QEMU
     if (have)
@@ -329,6 +354,19 @@ static void prefs_step(void)
     }
     usb_h6_disk_flush();
     kprintf("prefs: saved\n");
+}
+
+void machine_restart(void)
+{
+    kprintf("restarting\n");
+    usb_h6_disk_flush();
+#ifndef QEMU
+    wr32le(RTC_SEEN, NOTE_EXIT);
+#endif
+    __asm__ volatile("dsb sy");
+    register uint64_t x0 __asm__("x0") = 0x84000009;        /* PSCI SYSTEM_RESET */
+    __asm__ volatile("smc #0" : "+r"(x0) : : "x1", "x2", "x3", "memory");
+    kprintf("it did not\n");
 }
 
 static int crashed;
@@ -483,6 +521,7 @@ static void cpu_fast(void)
 void machine_as_found(void)
 {
     cpu_clock(pll_found);
+    handed_over = 1;
     wr32le(PL_DATA, (rd32le(PL_DATA) & ~(PL_FLOPPY | PL_HDD)) | PL_POWER);
 }
 #endif

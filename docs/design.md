@@ -44,7 +44,7 @@ Not proven:
 - Starting from power-on with the stick in has no serial log yet.
 - Starting when power comes back (`poweron`, [prefs.md](prefs.md)).
 
-- The network ([network.md](network.md)): QEMU only.
+- On the network ([network.md](network.md)), tried in QEMU only: an address set by hand, and the cable pulled out and put back.
 
 Open:
 - Shutting stock down stalls when it was started over FEL.

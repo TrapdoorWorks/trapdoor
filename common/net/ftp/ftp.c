@@ -1,13 +1,17 @@
 /*
  * SPDX-License-Identifier: GPL-2.0-only
  *
- * A small FTP server (RFC 959, 2428, 3659): one client at a time, passive mode only, no TLS. ftp_poll() is called from
- * a loop that has other things to do, so it never waits, and each call does a bounded amount: one command, or one
+ * A small FTP server (RFC 959, 2428, 3659): FTP_CLIENTS clients at a time, passive mode only, no TLS. ftp_poll() is called
+ * from a loop that has other things to do, so it never waits, and each call does a bounded amount: one command, or one
  * buffer of a transfer.
  *
  * An upload ends, in this protocol, when the data connection closes, and a client that is killed closes it too. So the
  * file is only given its name half a second later, and not if by then the control connection has closed or ABOR has
  * come; a connection that is reset, or goes quiet, gives it up at once. A client that says ALLO is held to that size.
+ *
+ * While one client uploads the other can list and download, but nothing else may change the stick, so what would is kept
+ * waiting. An upload that waits is told so again and again, as the first lines of its 150 reply: clients give up when
+ * they hear nothing. The other commands have no reply that can be begun early, so they are refused after WAIT_MS.
  */
 
 #include <stdint.h>
@@ -21,6 +25,8 @@
 #define COMMIT_MS       500u            /* between the end of an upload and its name */
 #define LOCKED_MS       60000u
 #define TRIES           5
+#define WAIT_MS         15000u          /* for the other's upload: FileZilla gives up after 20 s of silence */
+#define TELL_MS         4000u           /* between two lines to an upload that waits */
 #define LIST_STEP       16              /* names in one step */
 
 enum { NONE, LIST, NLST, MLSD, RETR, STOR };
@@ -79,7 +85,7 @@ static void add_number(text_t *t, uint64_t v, int wide)
         t->to[t->at++] = d[--n];
 }
 
-static void say_start(ftp_t *f, text_t *t)
+static void say_start(ftp_client_t *f, text_t *t)
 {
     if (f->out_at == f->out_length)
         f->out_at = f->out_length = 0;
@@ -88,14 +94,14 @@ static void say_start(ftp_t *f, text_t *t)
     t->most = sizeof f->out - 2;
 }
 
-static void say_end(ftp_t *f, text_t *t)
+static void say_end(ftp_client_t *f, text_t *t)
 {
     t->to[t->at++] = '\r';
     t->to[t->at++] = '\n';
     f->out_length = t->at;
 }
 
-static void say(ftp_t *f, int code, const char *text)
+static void say(ftp_client_t *f, int code, const char *text)
 {
     text_t t;
 
@@ -191,7 +197,7 @@ static int resolve(const char *cwd, const char *arg, char *out)
 
 /* ---- connections ---- */
 
-static void data_close(ftp_t *f, int reset)
+static void data_close(ftp_client_t *f, int reset)
 {
     if (f->data >= 0)
         f->net->close(f->data, reset);
@@ -200,14 +206,15 @@ static void data_close(ftp_t *f, int reset)
 }
 
 /* the transfer is over, well or not; nothing is said */
-static void transfer_stop(ftp_t *f, int reset)
+static void transfer_stop(ftp_client_t *f, int reset)
 {
     const char *why;
 
     if (f->transfer == STOR)
-        f->fs->write_abort();
+        f->fs->write_abort(f->who);
     if (f->transfer == RETR)
-        f->fs->read_close(&why);
+        f->fs->read_close(f->who, &why);
+    f->fs->dir_close(f->who);
     f->transfer = NONE;
     f->expected = 0;
     f->length = f->at = 0;
@@ -215,13 +222,13 @@ static void transfer_stop(ftp_t *f, int reset)
     data_close(f, reset);
 }
 
-static void transfer_fail(ftp_t *f, int code, const char *why)
+static void transfer_fail(ftp_client_t *f, int code, const char *why)
 {
     transfer_stop(f, 1);
     say(f, code, why);
 }
 
-static void drop(ftp_t *f)
+static void drop(ftp_client_t *f)
 {
     if (f->control < 0)
         return;
@@ -230,7 +237,7 @@ static void drop(ftp_t *f)
     f->control = -1;
 }
 
-static void greet(ftp_t *f, int s, uint32_t ip)
+static void greet(ftp_client_t *f, int s, uint32_t ip)
 {
     f->control = s;
     f->peer = ip;
@@ -241,22 +248,22 @@ static void greet(ftp_t *f, int s, uint32_t ip)
     f->cwd[1] = 0;
     f->line_length = f->out_length = f->out_at = 0;
     f->transfer = NONE;
-    f->passive = 0;
+    f->passive = f->waiting = f->wait_told = 0;
     f->activity = f->now;
     say(f, 220, "trapdoor FTP");
 }
 
-static void refuse(ftp_t *f, int s, const char *text)
+static void refuse(ftp_t *t, int s, const char *text)
 {
-    f->net->send(s, text, length_of(text));
-    f->net->close(s, 0);
+    t->net->send(s, text, length_of(text));
+    t->net->close(s, 0);
 }
 
 /*
  * A client that has closed and come again at once: its close may have arrived since the control connection was last
  * read, so read all there is before turning the new one away. 1 if the old one has gone, and is dropped
  */
-static int gone(ftp_t *f)
+static int gone(ftp_client_t *f)
 {
     while (f->line_length < sizeof f->line) {
         int n = f->net->recv(f->control, f->line + f->line_length, (uint32_t)sizeof f->line - f->line_length);
@@ -272,30 +279,39 @@ static int gone(ftp_t *f)
     return 0;
 }
 
-static void accept_control(ftp_t *f)
+static void accept_control(ftp_t *t)
 {
     uint32_t ip = 0;
-    int s = f->net->accept(f->listener, &ip);
+    int s = t->net->accept(t->listener, &ip);
 
     if (s == FTP_AGAIN)
         return;
     if (s < 0) {                        /* the listener is no good any more: open it again */
-        f->net->close(f->listener, 1);
-        f->listener = -1;
+        t->net->close(t->listener, 1);
+        t->listener = -1;
         return;
     }
-    if (f->locked && f->now - f->locked_at < LOCKED_MS)
-        refuse(f, s, "421 Locked after wrong passwords, try again in a minute\r\n");
-    else if (f->control >= 0 && !gone(f))
-        refuse(f, s, "421 One client at a time\r\n");
-    else {
-        f->locked = 0;
-        greet(f, s, ip);
+    if (t->locked && t->now - t->locked_at < LOCKED_MS) {
+        refuse(t, s, "421 Locked after wrong passwords, try again in a minute\r\n");
+        return;
     }
+    ftp_client_t *f = 0;
+    for (int i = 0; i < FTP_CLIENTS && !f; i++)
+        if (t->client[i].control < 0)
+            f = &t->client[i];
+    for (int i = 0; i < FTP_CLIENTS && !f; i++)
+        if (gone(&t->client[i]))
+            f = &t->client[i];
+    if (!f) {
+        refuse(t, s, "421 Two connections at a time\r\n");
+        return;
+    }
+    t->locked = 0;
+    greet(f, s, ip);
 }
 
 /* only one that the control connection's own address makes, and only when one has been asked for */
-static void accept_data(ftp_t *f)
+static void accept_data(ftp_client_t *f)
 {
     uint32_t ip = 0;
     int s = f->net->accept(f->data_listener, &ip);
@@ -315,14 +331,14 @@ static void accept_data(ftp_t *f)
     }
 }
 
-static int open_listener(ftp_t *f, uint16_t port)
+static int open_listener(const ftp_net_t *net, uint16_t port)
 {
-    int s = f->net->socket();
+    int s = net->socket();
 
     if (s < 0)
         return -1;
-    if (f->net->bind(s, port) < 0 || f->net->listen(s, 2) < 0) {
-        f->net->close(s, 1);
+    if (net->bind(s, port) < 0 || net->listen(s, 2) < 0) {
+        net->close(s, 1);
         return -1;
     }
     return s;
@@ -330,7 +346,7 @@ static int open_listener(ftp_t *f, uint16_t port)
 
 /* ---- commands ---- */
 
-static void passive(ftp_t *f, int extended)
+static void passive(ftp_client_t *f, int extended)
 {
     uint32_t ip = 0, s;
     text_t t;
@@ -369,7 +385,7 @@ static void passive(ftp_t *f, int extended)
     say_end(f, &t);
 }
 
-static void transfer_start(ftp_t *f, int what)
+static void transfer_start(ftp_client_t *f, int what)
 {
     f->transfer = what;
     if (what != STOR)
@@ -381,7 +397,7 @@ static void transfer_start(ftp_t *f, int what)
     say(f, 150, "Opening the data connection");
 }
 
-static void list(ftp_t *f, int what, const char *path)
+static void list(ftp_client_t *f, int what, const char *path)
 {
     const char *why = "failed";
     ftp_info_t info;
@@ -392,7 +408,7 @@ static void list(ftp_t *f, int what, const char *path)
     }
     int r = f->fs->stat(path, &info, &why);
     if (!r && info.directory)
-        r = f->fs->dir_open(path, &why);
+        r = f->fs->dir_open(f->who, path, &why);
     else if (!r && what == MLSD)
         r = 550, why = "not a folder";
     if (r) {
@@ -415,7 +431,7 @@ static void list(ftp_t *f, int what, const char *path)
 }
 
 /* a command with a path: the reply for it */
-static void on_path(ftp_t *f, const char *command, const char *arg)
+static void on_path(ftp_client_t *f, const char *command, const char *arg)
 {
     char path[FTP_PATH_MOST + 1];
     const char *why = "failed";
@@ -469,7 +485,7 @@ static void on_path(ftp_t *f, const char *command, const char *arg)
             say(f, 425, "Use PASV or EPSV first");
             return;
         }
-        r = f->fs->read_open(path, &size, &why);
+        r = f->fs->read_open(f->who, path, &size, &why);
         if (r) {
             data_close(f, 1);
             say(f, r, why);
@@ -482,20 +498,22 @@ static void on_path(ftp_t *f, const char *command, const char *arg)
         } else if (f->ascii) {
             data_close(f, 1);
             say(f, 550, "Set binary mode first (TYPE I)");
-        } else if ((r = f->fs->write_open(path, &why))) {
+        } else if ((r = f->fs->write_open(f->who, path, &why))) {
+            if (f->wait_told)           /* the reply that was begun must be ended before another */
+                say(f, 150, "It is your turn");
             data_close(f, 1);
             say(f, r, why);
         } else {
             transfer_start(f, STOR);
         }
     } else if (same_word(command, "DELE")) {
-        r = f->fs->remove(path, &why);
+        r = f->fs->remove(f->who, path, &why);
         say(f, r ? r : 250, r ? why : "Deleted");
     } else if (same_word(command, "MKD") || same_word(command, "XMKD")) {
         r = f->fs->make_dir(path, &why);
         say(f, r ? r : 257, r ? why : "Made");
     } else if (same_word(command, "RMD") || same_word(command, "XRMD")) {
-        r = f->fs->remove_dir(path, &why);
+        r = f->fs->remove_dir(f->who, path, &why);
         say(f, r ? r : 250, r ? why : "Removed");
     } else if (same_word(command, "RNFR")) {
         r = f->fs->stat(path, &info, &why);
@@ -508,19 +526,76 @@ static void on_path(ftp_t *f, const char *command, const char *arg)
         if (!f->rename_given)
             say(f, 503, "RNFR first");
         else {
-            r = f->fs->rename(f->from, path, &why);
+            r = f->fs->rename(f->who, f->from, path, &why);
             say(f, r ? r : 250, r ? why : "Renamed");
         }
         f->rename_given = 0;
     }
 }
 
-static int password_right(ftp_t *f, const char *given)
+static int password_right(ftp_client_t *f, const char *given)
 {
-    return h6_password_right(&f->password, given);
+    return h6_password_right(&f->server->password, given);
 }
 
-static void command(ftp_t *f, char *line)
+/* what is another client doing? */
+static int other(const ftp_client_t *f, int uploading)
+{
+    for (int i = 0; i < FTP_CLIENTS; i++) {
+        const ftp_client_t *o = &f->server->client[i];
+        if (o != f && (uploading ? o->transfer == STOR : o->transfer != NONE))
+            return 1;
+    }
+    return 0;
+}
+
+static int other_at_work(const ftp_client_t *f)
+{
+    return other(f, 0);
+}
+
+/* must this line wait for another's upload to end? If so it stays where it is, to be looked at again */
+static int must_wait(ftp_client_t *f, const char *line)
+{
+    static const char *const changing[] = { "STOR", "DELE", "MKD", "XMKD", "RMD", "XRMD", "RNTO", 0 };
+    char word[5], path[FTP_PATH_MOST + 1];
+    uint32_t n = 0;
+    int i = 0;
+
+    while (n < 4 && line[n] && line[n] != ' ')
+        word[n] = line[n], n++;
+    word[n] = 0;
+    while (changing[i] && !same_word(changing[i], word))
+        i++;
+    if (!changing[i] || (line[n] && line[n] != ' ') || !f->logged || !other(f, 1) ||
+        (!i && (!f->passive || f->ascii || !line[n] || !line[n + 1] || resolve(f->cwd, line + n + 1, path)))) {
+        /* the last: an upload that will be refused anyway */
+        f->waiting = 0;
+        return 0;
+    }
+    f->activity = f->now;                           /* the wait is ours: not a client gone quiet */
+    if (!f->waiting) {
+        f->waiting = 1;
+        f->wait_at = f->wait_said = f->now;
+    }
+    if (i) {
+        if (f->now - f->wait_at < WAIT_MS)
+            return 1;
+        f->waiting = 0;                             /* and let it be refused */
+        return 0;
+    }
+    if (f->now - f->wait_said >= TELL_MS && f->out_at == f->out_length) {
+        text_t t;
+        say_start(f, &t);
+        add(&t, "150-Waiting for the other upload to end");
+        say_end(f, &t);
+        f->wait_said = f->now;
+        f->wait_told = 1;
+    }
+    return 1;
+}
+
+static void command(ftp_client_t *f, char *line)
 {
     char *arg = line;
 
@@ -538,16 +613,16 @@ static void command(ftp_t *f, char *line)
     } else if (same_word(line, "PASS")) {
         if (!f->tried) {
             say(f, 503, "USER first");
-        } else if (!f->password.rounds && !f->password.key_rounds) {
+        } else if (!f->server->password.rounds && !f->server->password.key_rounds) {
             say(f, 530, "No password set: set one on the Machine tab");
         } else if (password_right(f, arg)) {
             f->logged = 1;
-            f->fails = 0;
+            f->server->fails = 0;
             say(f, 230, "Logged in");
-        } else if (++f->fails >= TRIES) {
-            f->fails = 0;
-            f->locked = 1;
-            f->locked_at = f->now;
+        } else if (++f->server->fails >= TRIES) {
+            f->server->fails = 0;
+            f->server->locked = 1;
+            f->server->locked_at = f->now;
             f->logged = 0;
             f->quitting = 1;
             say(f, 421, "Too many wrong passwords");
@@ -644,7 +719,7 @@ static void command(ftp_t *f, char *line)
         if (!same_word(arg, "REBOOT") || !f->fs->reboot || !f->fs->reboot_check) {
             say(f, 502, "Not known");
         } else {
-            int r = f->fs->reboot_check(&why);
+            int r = other_at_work(f) ? 450 : f->fs->reboot_check(&why);
             if (r) {
                 say(f, r, why);
             } else {
@@ -672,7 +747,7 @@ static void command(ftp_t *f, char *line)
  * The first whole line of what has come, telnet's signals taken out: its length with the end, 0 if there is none yet.
  * out gets the text ("" also for a line with a zero byte in it, which is then answered as unknown)
  */
-static uint32_t next_line(const ftp_t *f, char *out)
+static uint32_t next_line(const ftp_client_t *f, char *out)
 {
     uint32_t n = 0, m = 0;
     int zero = 0;
@@ -696,13 +771,13 @@ static uint32_t next_line(const ftp_t *f, char *out)
     return n + 1;
 }
 
-static void consume(ftp_t *f, uint32_t n)
+static void consume(ftp_client_t *f, uint32_t n)
 {
     f->line_length -= n;
     copy(f->line, f->line + n, f->line_length);
 }
 
-static void commands(ftp_t *f)
+static void commands(ftp_client_t *f)
 {
     char line[sizeof f->line];
 
@@ -721,8 +796,11 @@ static void commands(ftp_t *f)
         }
         f->activity = f->now;
         if (f->transfer == NONE) {
+            if (must_wait(f, line))
+                return;
             consume(f, n);
             command(f, line);
+            f->wait_told = 0;
             return;
         }
         /* during a transfer only these are looked at; anything else waits for it to end */
@@ -748,14 +826,14 @@ static void commands(ftp_t *f)
 
 /* ---- transfers ---- */
 
-static void step_list(ftp_t *f)
+static void step_list(ftp_client_t *f)
 {
     if (f->at == f->length && !f->data_end) {
         text_t t = { (char *)f->buffer, 0, FTP_BUFFER };
         char name[FTP_NAME_MOST];
         ftp_info_t info;
         for (int i = 0; i < LIST_STEP && t.at + FTP_NAME_MOST + 100 < FTP_BUFFER; i++) {
-            int r = f->fs->dir_next(name, &info);
+            int r = f->fs->dir_next(f->who, name, &info);
             if (r < 0) {
                 transfer_fail(f, 451, "The stick could not be read");
                 return;
@@ -779,6 +857,7 @@ static void step_list(ftp_t *f)
             transfer_fail(f, 426, "The data connection broke");
         }
     } else if (f->data_end) {
+        f->fs->dir_close(f->who);
         f->transfer = NONE;
         f->activity = f->now;
         data_close(f, 0);
@@ -786,17 +865,17 @@ static void step_list(ftp_t *f)
     }
 }
 
-static void step_retr(ftp_t *f)
+static void step_retr(ftp_client_t *f)
 {
     if (f->at == f->length) {
-        int32_t n = f->fs->read(f->buffer, FTP_BUFFER);
+        int32_t n = f->fs->read(f->who, f->buffer, FTP_BUFFER);
         if (n < 0) {
             transfer_fail(f, 451, "The stick could not be read");
             return;
         }
         if (!n) {
             const char *why = "failed";
-            int r = f->fs->read_close(&why);
+            int r = f->fs->read_close(f->who, &why);
             f->transfer = NONE;
             f->activity = f->now;
             data_close(f, r != 0);
@@ -815,7 +894,7 @@ static void step_retr(ftp_t *f)
     }
 }
 
-static void step_stor(ftp_t *f)
+static void step_stor(ftp_client_t *f)
 {
     const char *why = "failed";
 
@@ -834,7 +913,7 @@ static void step_stor(ftp_t *f)
         }
     }
     if (f->length == FTP_BUFFER || (f->data_end && f->length)) {
-        int r = f->fs->write(f->buffer, f->length, &why);
+        int r = f->fs->write(f->who, f->buffer, f->length, &why);
         f->length = 0;
         if (r)
             transfer_fail(f, r, why);
@@ -848,14 +927,14 @@ static void step_stor(ftp_t *f)
         return;
     }
     f->expected = 0;
-    int r = f->fs->write_end(&why);
+    int r = f->fs->write_end(f->who, &why);
     f->transfer = NONE;
     f->activity = f->now;
     data_close(f, r != 0);
     say(f, r ? r : 226, r ? why : "Saved");
 }
 
-static void step(ftp_t *f)
+static void step(ftp_client_t *f)
 {
     if (f->data < 0) {
         if (f->now - f->progress >= DATA_MS)
@@ -876,70 +955,78 @@ static void step(ftp_t *f)
 
 /* ---- */
 
-void ftp_start(ftp_t *f, const ftp_net_t *net, const ftp_fs_t *fs, const h6_password_t *password, uint16_t port,
+void ftp_start(ftp_t *t, const ftp_net_t *net, const ftp_fs_t *fs, const h6_password_t *password, uint16_t port,
                uint16_t data_port)
 {
-    for (uint32_t i = 0; i < sizeof *f; i++)
-        ((uint8_t *)f)[i] = 0;
-    f->net = net;
-    f->fs = fs;
-    f->port = port;
-    f->data_port = data_port;
-    f->password = *password;
-    f->listener = f->data_listener = f->control = f->data = -1;
+    for (uint32_t i = 0; i < sizeof *t; i++)
+        ((uint8_t *)t)[i] = 0;
+    t->net = net;
+    t->port = port;
+    t->password = *password;
+    t->listener = -1;
+    for (int i = 0; i < FTP_CLIENTS; i++) {
+        ftp_client_t *f = &t->client[i];
+        f->server = t;
+        f->net = net;
+        f->fs = fs;
+        f->who = i;
+        f->data_port = (uint16_t)(data_port + i);
+        f->data_listener = f->control = f->data = -1;
+    }
 }
 
-void ftp_stop(ftp_t *f)
+void ftp_stop(ftp_t *t)
 {
-    if (!f->net)
+    if (!t->net)
         return;
-    drop(f);
-    if (f->listener >= 0)
-        f->net->close(f->listener, 0);
-    if (f->data_listener >= 0)
-        f->net->close(f->data_listener, 0);
-    f->listener = f->data_listener = f->data = -1;
-    f->net = 0;
+    for (int i = 0; i < FTP_CLIENTS; i++) {
+        ftp_client_t *f = &t->client[i];
+        drop(f);
+        if (f->data_listener >= 0)
+            t->net->close(f->data_listener, 0);
+        f->data_listener = f->data = -1;
+    }
+    if (t->listener >= 0)
+        t->net->close(t->listener, 0);
+    t->listener = -1;
+    t->net = 0;
 }
 
-int ftp_uploading(const ftp_t *f)
+int ftp_uploading(const ftp_t *t)
 {
-    return f->transfer == STOR;
+    for (int i = 0; i < FTP_CLIENTS; i++)
+        if (t->client[i].transfer == STOR)
+            return 1;
+    return 0;
 }
 
-void ftp_poll(ftp_t *f, uint32_t now_ms)
+/* all the listeners there should be: 0, or -1 while one cannot be had */
+static int listeners(ftp_t *t)
 {
-    f->now = now_ms;
-    if (!f->net)
-        return;
-    if (f->listener < 0 || f->data_listener < 0) {
-        if (f->retry && now_ms - f->retry < 1000)
-            return;
-        f->retry = now_ms | 1;
-        if (f->listener < 0)
-            f->listener = open_listener(f, f->port);
+    int missing = t->listener < 0;
+
+    for (int i = 0; i < FTP_CLIENTS; i++)
+        missing |= t->client[i].data_listener < 0;
+    if (!missing)
+        return 0;
+    if (t->retry && t->now - t->retry < 1000)
+        return -1;
+    t->retry = t->now | 1;
+    if (t->listener < 0)
+        t->listener = open_listener(t->net, t->port);
+    missing = t->listener < 0;
+    for (int i = 0; i < FTP_CLIENTS; i++) {
+        ftp_client_t *f = &t->client[i];
         if (f->data_listener < 0)
-            f->data_listener = open_listener(f, f->data_port);
-        if (f->listener < 0 || f->data_listener < 0)
-            return;
+            f->data_listener = open_listener(t->net, f->data_port);
+        missing |= f->data_listener < 0;
     }
-    if (f->locked && now_ms - f->locked_at >= LOCKED_MS)
-        f->locked = 0;
-    /*
-     * The control connection first: a client that has gone must be seen before its upload is taken as whole, and
-     * before one that comes again at once is turned away
-     */
-    if (f->control >= 0 && f->line_length < sizeof f->line) {
-        int n = f->net->recv(f->control, f->line + f->line_length, (uint32_t)sizeof f->line - f->line_length);
-        if (n > 0)
-            f->line_length += (uint32_t)n;
-        else if (n != FTP_AGAIN)
-            drop(f);
-    }
-    accept_control(f);
-    if (f->listener < 0)
-        return;
-    accept_data(f);
+    return missing ? -1 : 0;
+}
+
+/* a client's part of a step, after its control connection has been read */
+static void client_poll(ftp_client_t *f)
+{
     if (f->control < 0 || f->data_listener < 0)
         return;
     if (f->out_at < f->out_length) {
@@ -952,7 +1039,7 @@ void ftp_poll(ftp_t *f, uint32_t now_ms)
         }
         /* a client that reads nothing gets no more done for it */
         if (f->out_at < f->out_length) {
-            if (now_ms - f->activity >= IDLE_MS)
+            if (f->now - f->activity >= IDLE_MS)
                 drop(f);
             return;
         }
@@ -971,8 +1058,42 @@ void ftp_poll(ftp_t *f, uint32_t now_ms)
         return;
     if (f->transfer != NONE) {
         step(f);
-    } else if (now_ms - f->activity >= (f->logged ? IDLE_MS : LOGIN_MS)) {
+    } else if (f->now - f->activity >= (f->logged ? IDLE_MS : LOGIN_MS)) {
         f->quitting = 1;
         say(f, 421, "Idle too long");
     }
+}
+
+void ftp_poll(ftp_t *t, uint32_t now_ms)
+{
+    if (!t->net)
+        return;
+    t->now = now_ms;
+    for (int i = 0; i < FTP_CLIENTS; i++)
+        t->client[i].now = now_ms;
+    if (listeners(t))
+        return;
+    if (t->locked && now_ms - t->locked_at >= LOCKED_MS)
+        t->locked = 0;
+    /*
+     * The control connections first: a client that has gone must be seen before its upload is taken as whole, and
+     * before one that comes again at once is turned away
+     */
+    for (int i = 0; i < FTP_CLIENTS; i++) {
+        ftp_client_t *f = &t->client[i];
+        if (f->control < 0 || f->line_length >= sizeof f->line)
+            continue;
+        int n = f->net->recv(f->control, f->line + f->line_length, (uint32_t)sizeof f->line - f->line_length);
+        if (n > 0)
+            f->line_length += (uint32_t)n;
+        else if (n != FTP_AGAIN)
+            drop(f);
+    }
+    accept_control(t);
+    if (t->listener < 0)
+        return;
+    for (int i = 0; i < FTP_CLIENTS; i++)
+        accept_data(&t->client[i]);
+    for (int i = 0; i < FTP_CLIENTS; i++)
+        client_poll(&t->client[i]);
 }
