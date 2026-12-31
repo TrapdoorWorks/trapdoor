@@ -8,8 +8,7 @@
 
 #define SCENE   ((uint32_t *)0x4c000000UL)      /* the picture unpacked: ordinary memory nobody else uses */
 
-extern const uint8_t scene_data[], scene_data_end[], splash_data[], splash_data_end[];
-#define SPLASH  ((uint32_t *)0x4e800000UL)      /* the splash unpacked */
+extern const uint8_t scene_data[], scene_data_end[];
 
 static const unsigned char FONT[59][7] = {   /* " " to "Z", five bits a row */
 	{0,0,0,0,0,0,0},{4,4,4,4,4,0,4},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{24,25,2,4,8,19,3},{0,0,0,0,0,0,0},{4,4,8,0,0,0,0},
@@ -85,14 +84,30 @@ void scene_line(const char *s, int y, int size, uint32_t colour, int bands)
     scene_line_at(s, 0, y, size, colour, bands);
 }
 
-/* the splash, with a name in the place under its letters, drawn and kept to zoom into */
-const uint32_t *scene_splash_picture(const char *name)
+#define BIG     12      /* a dot of TRAP DOOR */
+
+/* a word of four letters across the monitor, its rows coloured from this stop on */
+static void big_word(const char *s, int y, int stop)
 {
-    unpack(splash_data, splash_data_end, SPLASH);
-    screen_image(SPLASH);
+    int x = MONITOR_X + (MONITOR_W - 23 * BIG) / 2;
+
+    for (; *s; s++, x += 6 * BIG)
+        for (int r = 0; r < 7; r++)
+            for (int b = 0; b < 5; b++)
+                if (scene_glyph(*s)[r] >> (4 - b) & 1)
+                    screen_fill(x + b * BIG, y + r * BIG, BIG, BIG, stops[stop + r]);
+}
+
+/* The menu's text off the monitor, and TRAP DOOR with a name in its place; the rest of the screen stays as it is. The
+ * hole of the first O of DOOR is where thea_splash.h goes: 605, 225. */
+void scene_title(const char *name)
+{
+    uint32_t *back = screen_back();
+
+    for (int y = MONITOR_Y; y < MONITOR_Y + MONITOR_H; y++)
+        for (int x = MONITOR_X; x < MONITOR_X + MONITOR_W; x++)
+            back[y * SCREEN_W + x] = SCENE[y * SCREEN_W + x];
+    big_word("TRAP", 225 - 7 * BIG / 2 - 8 * BIG, 0);
+    big_word("DOOR", 225 - 7 * BIG / 2, 6);
     scene_line(name, 212, 3, 0x00a9a5b4, 0);
-    const uint32_t *back = screen_back();
-    for (int i = 0; i < SCREEN_W * SCREEN_H; i++)
-        SPLASH[i] = back[i];
-    return SPLASH;
 }

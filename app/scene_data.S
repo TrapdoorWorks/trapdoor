@@ -6,8 +6,3 @@
 scene_data:
     .incbin "scene.bin"
 scene_data_end:
-    .global splash_data
-    .global splash_data_end
-splash_data:
-    .incbin "splash.bin"
-splash_data_end:
