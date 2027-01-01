@@ -7,6 +7,7 @@
 #include "drive_light.h"
 #include "apps.h"
 #include "launch.h"
+#include "net.h"
 #include "network.h"
 #include "wifi.h"
 #include "prefs.h"
@@ -440,6 +441,12 @@ static int launch(void)
         menu_draw();
     scene_dive(found[i].name);
     launch_prepare(&found[i]);
+    uint32_t unix_seconds;
+    uint64_t at;
+    if (ns_time(&unix_seconds))
+        unix_seconds = 0;
+    __asm__ volatile("isb; mrs %0, cntpct_el0" : "=r"(at));
+    launch_time(unix_seconds, at);
     kprintf("app: starting %s\n", found[i].name);
     usb_h6_halt();
 #ifndef QEMU

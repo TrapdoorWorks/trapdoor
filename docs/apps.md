@@ -40,7 +40,9 @@ systems show at once; more scroll.
 
 trapdoor does not load the app itself: it hands back to the boot loader, which knows how.
 
-1. trapdoor writes what to load, as text, at 0x43300000 (`app_dir`, `app_kernel`, `app_initrd`, `app_args`).
+1. trapdoor writes what to load, as text, at 0x43300000 (`app_dir`, `app_kernel`, `app_initrd`, `app_args`). At
+   0x43301000 it leaves the time, if the network has brought it, so that the app need not wait for that again
+   ([app/launch.h](../app/launch.h)).
 2. It stops USB, puts the CPU's clock back, turns its MMU and caches off and returns from `go` (app/start.S).
 3. The boot loader's script, `thea_app` in [boot/uEnv.txt](../boot/uEnv.txt), loads the files from the stick, sets the
    AXI clock, fills in `/chosen` (command line, ramdisk, `trapdoor,app-folder`) and starts the kernel with `booti`.
