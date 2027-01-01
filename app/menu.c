@@ -36,6 +36,7 @@
 #define JOB_ROW 24                  /* each one's height there, */
 #define TOOLS_TOP 46                /* and on Tools, which has six jobs: they end above a note of two lines */
 #define TOOLS_ROW 21
+#define CONFIG_ROW 20               /* on Settings, which has seven, above a note of one line */
 #define BACK_ROW 207                /* "Back", */
 #define JOBS_NOTE 192               /* and between them what was last said */
 #define LEFT    (MONITOR_X + 16)
@@ -122,9 +123,9 @@ static int on;                      /* switched on with the power button */
 static struct prefs prefs = { .delay = 5 };
 static int configuring;             /* the Settings page is up (with setup set) */
 static int to_save, have_stick;
-static char row_text[6][48];
+static char row_text[7][48];
 static const char *config_items[] = { row_text[0], row_text[1], row_text[2], row_text[3], row_text[4], row_text[5],
-                                      "Back" };
+                                      row_text[6], "Back" };
 static int networking;              /* the Network page is up, behind Settings (configuring stays set) */
 static char net_text[6][48];
 static const char *net_items[] = { net_text[0], net_text[1], net_text[2], net_text[3], net_text[4], net_text[5], "Back" };
@@ -172,6 +173,11 @@ void menu_power(void)
     changed = 1;
     if (!on)
         kprintf("standby: waiting for power button\n");
+}
+
+int menu_standby_light(void)
+{
+    return prefs.standbylight;
 }
 
 int menu_on(void)
@@ -230,6 +236,7 @@ static void config_fill(void)
     for (int i = 0; i < NETWORK_PARTS; i++)
         text(addr_text[1 + i], parts[i], *network_part(i) ? network_part(i) : "none");
     text(row_text[5], "Time: ", network_time());
+    text(row_text[6], "Standby light: ", prefs.standbylight ? "yes" : "no");
     text(time_text[TIME_NOW], "Now: ", network_time());
     const char *server = network_time_server();
     text(time_text[TIME_SERVER], strlen(server) > 20 ? "" : "Time server: ", *server ? server : "off");
@@ -263,6 +270,8 @@ static void config_change(int row)
         prefs.delay = next;
     } else if (row == 2) {
         prefs.remember = !prefs.remember;
+    } else if (row == 6) {
+        prefs.standbylight = !prefs.standbylight;
     } else {
         prefs.poweron = !prefs.poweron;
     }
@@ -289,13 +298,19 @@ static int top(void)
     return TOP;
 }
 
+/* how far apart the rows are on this page */
+static int row_apart(void)
+{
+    return items == setup_items ? TOOLS_ROW : items == config_items ? CONFIG_ROW : ROW;
+}
+
 /* where row i is, or -1000 when it is not a row or is scrolled out of sight. On Tools, "Back" is the very last line and the jobs are in the middle of the room above it */
 static int row_y(int i)
 {
     if (restoring == 3)
         return MONITOR_Y + FOUND_TOP + i * ROW;
-    if (items == setup_items && i < count - 1)
-        return MONITOR_Y + TOOLS_TOP + i * TOOLS_ROW;
+    if (row_apart() != ROW && i < count - 1)
+        return MONITOR_Y + TOOLS_TOP + i * row_apart();
     if (setup && !restoring && !picking)
         return i == count - 1 ? MONITOR_Y + BACK_ROW : MONITOR_Y + JOBS + i * (count > 6 ? JOB_ROW - 1 : JOB_ROW);
     if (listing()) {
@@ -1286,7 +1301,7 @@ static int row_at(int x, int y)
     if (x < LEFT || x >= LEFT + WIDE)
         return -1;
     for (int i = 0; i < count; i++)
-        if (row_y(i) >= 0 && y >= row_y(i) && y < row_y(i) + ROW &&
+        if (row_y(i) >= 0 && y >= row_y(i) && y < row_y(i) + row_apart() &&
             (!first_page() || i < count - FOOT || (i == count - 1) == (x >= LEFT + WIDE / 2)))
             return i;
     return -1;
@@ -1807,11 +1822,11 @@ void menu_draw(void)
         if (row_y(i) < 0)
             continue;
         if (i == at)
-            screen_fill(LEFT, row_y(i), WIDE, items == setup_items ? TOOLS_ROW + 1 : ROW - 2, PICKED);
+            screen_fill(LEFT, row_y(i), WIDE, row_apart() == ROW ? ROW - 2 : row_apart() + 1, PICKED);
         if (picking && i < picks)
             draw_network(i);
         else
-            scene_line(items[i], row_y(i) - MONITOR_Y + (items == setup_items ? 4 : 5), 2, i == at ? UNDER : TEXT, 0);
+            scene_line(items[i], row_y(i) - MONITOR_Y + (row_apart() == ROW ? 5 : 4), 2, i == at ? UNDER : TEXT, 0);
     }
     if (listing() && count - 1 > LIST_SHOWN)
         draw_more(top(), LIST_SHOWN, list_scroll > 0, list_scroll < count - 1 - LIST_SHOWN);

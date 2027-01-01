@@ -78,7 +78,8 @@ YOU NEED
     - with the stick in: press the power button for the trapdoor menu
     - with no stick: press the power button and the machine's own system starts, as before
 
-  The yellow floppy light on means it is waiting for the power button.
+  The yellow floppy light flashes while it starts. After that the power button works. The light is then out with the
+  stick in (Standby light, in Settings, keeps it lit), and on with no stick in.
 
 
 USING THE MENU
@@ -92,6 +93,7 @@ USING THE MENU
     After                    how long the countdown is
     Remember last            highlight what you started last time
     Power on after restore   when power comes back, go on without the power button (not yet confirmed on a machine)
+    Standby light            yes: the yellow floppy light stays on while it waits for the power button. Normally no
     Network                  file access (FTP) and a web page for your PC, by cable or Wi-Fi
 
   Network, in Settings:

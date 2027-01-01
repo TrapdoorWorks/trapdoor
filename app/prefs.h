@@ -14,6 +14,7 @@ struct prefs {
     int delay;                          /* seconds before autostart */
     int remember;
     int poweron;                        /* go on without the power button when power comes back */
+    int standbylight;                   /* the floppy light is lit while it waits for the power button */
     char other[PREFS_TEXT / 2];         /* lines we do not know, kept as they are */
 };
 

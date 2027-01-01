@@ -17,6 +17,7 @@ and ignored.
 | `delay` | seconds it waits first; any key or button stops the count; 0 starts at once | 5 |
 | `remember` | `yes`: what was started last is highlighted first next time (trapdoor writes the file) | `no` |
 | `poweron` | `yes`: when power comes back, go on without waiting for the power button | `no` |
+| `standbylight` | `yes`: the yellow floppy light is lit in standby, while trapdoor waits for the power button. It flashes while starting either way, and with no stick in it is always lit (`boot/stockboot`) | `no` |
 
 The network has a file of its own beside it: [network.md](network.md).
 

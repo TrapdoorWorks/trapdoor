@@ -60,6 +60,10 @@ void prefs_parse(struct prefs *p, const char *text, uint32_t n)
             p->poweron = prefs_same(number, "yes");
             continue;
         }
+        if (value(line, len, "standbylight", number, sizeof number)) {
+            p->standbylight = prefs_same(number, "yes");
+            continue;
+        }
         if (kept + len + 2 < sizeof p->other) {
             memcpy(p->other + kept, line, len);
             kept += len;
@@ -96,6 +100,7 @@ uint32_t prefs_text(const struct prefs *p, char *to, uint32_t most)
     add(to, most, &at, number);
     add(to, most, &at, p->remember ? "\r\nremember=yes\r\n" : "\r\nremember=no\r\n");
     add(to, most, &at, p->poweron ? "poweron=yes\r\n" : "poweron=no\r\n");
+    add(to, most, &at, p->standbylight ? "standbylight=yes\r\n" : "standbylight=no\r\n");
     if (p->last[0]) {
         add(to, most, &at, "last=");
         add(to, most, &at, p->last);

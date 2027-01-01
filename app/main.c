@@ -35,7 +35,7 @@
 #define PL_BUTTON   (1u << 3)       /* the power button: low while pressed */
 #define PL_POWER    (1u << 4)
 #define PL_HDD      (1u << 6)
-#define PL_FLOPPY   (1u << 7)       /* yellow: flashes until the button counts, then lit while the menu is off */
+#define PL_FLOPPY   (1u << 7)       /* yellow: flashes until the button counts, then lit while the menu is off, if so set */
 #define BLINK_MODE  0x0700010cUL
 #define DE_GATE     0x0300160cUL
 #define DE_FB_ADDR  0x01101810UL    /* the address the display engine is showing */
@@ -262,7 +262,7 @@ static void power_light(void)
     if (menu_on())
         want |= PL_POWER;
     else if (button_ready)
-        want |= PL_FLOPPY;
+        want |= menu_standby_light() ? PL_FLOPPY : 0;
     else
         want |= v & PL_FLOPPY;          /* flashing: the other core's */
     blink(menu_on() || button_ready ? 0 : 2);
@@ -350,7 +350,7 @@ static void prefs_step(void)
         h6_write_file(stick_write, "trapdoor/config/prefs.txt", text, n, why, sizeof why)) {
         kprintf("prefs: not saved: %s\n", why);
         static const char unclean[] = "the stick was not ejected";
-        menu_answer(memcmp(why, unclean, sizeof unclean - 1) ? why : "not saved. the stick was not ejected: use Check stick in Tools");
+        menu_answer(memcmp(why, unclean, sizeof unclean - 1) ? why : "not saved: see Tools, Check stick");
         return;
     }
     usb_h6_disk_flush();

@@ -16,6 +16,7 @@ void menu_status(const char *text);
 /* The menu starts switched off: a dark picture, and nothing typed or clicked counts. The power button switches it */
 void menu_power(void);
 int menu_on(void);
+int menu_standby_light(void);       /* the setting: whether the floppy light is lit in standby */
 /* the program has crashed: show what was printed, under this heading */
 void menu_crashed(const char *what);
 int menu_changed(void);
