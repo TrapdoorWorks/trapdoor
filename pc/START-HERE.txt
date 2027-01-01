@@ -84,6 +84,7 @@ USING THE MENU
   Up and down to move, Enter or a button to choose. The power button turns the menu off and on again.
 
   The first screen lists what can be started, with Settings and Tools below.
+  If the stick is pulled out, only THE A1200 and, in Tools, Remove trapdoor are left: the rest needs the stick.
 
   Settings (kept on the stick, in trapdoor\config\prefs.txt):
     Default app              started by itself after a countdown; any key stops it

@@ -39,6 +39,7 @@ To check on the machine:
 
 **On the USB stick** (decided by the user). It needs no NAND write, so it cannot damage the system, and the stick code
 to read and write it is there. With no stick the machine has no preferences, and another stick brings its own.
+So the menu shows no Settings then, and Tools only Remove trapdoor.
 
 ## Open
 

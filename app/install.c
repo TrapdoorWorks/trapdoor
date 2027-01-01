@@ -367,7 +367,8 @@ void install_request(int remove)
         planned = -1;
         percent = 0;
         state = ASKED;
-        backup_list();
+        if (!remove)
+            backup_list();                  /* removing needs nothing from a stick, nor one to be in */
         say("checking", 0);
     }
 }

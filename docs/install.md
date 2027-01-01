@@ -65,7 +65,7 @@ If power fails part way there is no package at block 8 and `boot0` takes the nex
 ## Remove
 
 Tools, Remove trapdoor: copies the package from a whole stock copy (blocks 18 and up) back over blocks 8 to 17, with the
-same checks. It needs no files. Restore from a backup also does it.
+same checks. It needs no files and no stick: with none in, it is the one job Tools shows. Restore from a backup also does it.
 
 ## If the loader is written but does not start
 
@@ -79,14 +79,18 @@ back is the way in: FEL, `start.cmd`, Remove trapdoor. `start.cmd` uses nothing 
 - In QEMU (first 64 blocks of the dump as the chip): Install wrote the same bytes as the PC build of the package, only
   blocks 8 to 15 changed, and Remove left the chip as it began.
 
+- `test/remove.sh <dump> <loader-u-boot.bin> <monitor.bin>`: Remove in QEMU with no stick, by the keyboard. The chip is the
+  dump again, byte for byte.
+
 ## Seen on the machine
 
 2026-12-30: Install wrote blocks 9 to 16, then 8. From power-on: stock's `boot0`, our BL31 and loader; with no stick,
 the power button started stock to its login, and stock's restart came back through the loader. The user reports that
 everything works.
 
+2026-12-31: the user ran Remove on the machine with no stick in. It wrote 8 blocks, and the machine then started stock.
+
 ## Not proven
 
-- Remove has only run in QEMU.
 - One machine only.
 - BL31 still has debug traces (`boot/tf-a/README.md`). Removing them means testing it again.

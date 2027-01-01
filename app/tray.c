@@ -195,17 +195,17 @@ static void front_of_box(void)
 }
 
 /* the place an item has: 0 the chosen one's, up to PLACES; -1, -2 flipped past; -9 not to be seen */
-static int place_of(int i, int n, int at)
+static int place_of(int i, int n, int feet, int at)
 {
     int depth = i - at;
 
     if (depth < 0)
         return depth < -2 ? -9 : depth;
-    if (i >= n - 2) {                       /* a divider: at the back, however many disks there are */
+    if (i >= n - feet) {                       /* a divider: at the back, however many disks there are */
         int most = PLACES - (n - 1 - i);
         return depth < most ? depth : most;
     }
-    return depth > PLACES - 2 ? -9 : depth;
+    return depth > PLACES - feet ? -9 : depth;
 }
 
 static int top_of(int place, int lift)
@@ -219,12 +219,12 @@ static int width_of(int place)
     return F(DISK_W) - (place > 0 ? place * F(DISK_W) * 18 / 1000 : 0);
 }
 
-void tray_draw(const struct tray_item *items, int n, int at, const int *lift, int gone)
+void tray_draw(const struct tray_item *items, int n, int feet, int at, const int *lift, int gone)
 {
     back_of_box();
     screen_clip(1024, 0, 1274, 600);
     for (int i = n - 1; i >= 0; i--) {
-        int p = place_of(i, n, at);
+        int p = place_of(i, n, feet, at);
         if (p == -9 || i == gone)
             continue;
         struct place d = { 0, top_of(p, lift[i]), width_of(p), 256, 0, 0, 0, 0, 0, 0 };
@@ -279,12 +279,12 @@ void tray_flight(const struct tray_item *item, int ms)
         disk(&d, item);
 }
 
-int tray_hit(int n, int at, const int *lift, int x, int y)
+int tray_hit(int n, int feet, int at, const int *lift, int x, int y)
 {
     if (x < MIDDLE - 92 || x > MIDDLE + 92 || y >= 590)
         return -1;
     for (int i = 0; i < n; i++) {           /* the front ones first */
-        int p = place_of(i, n, at);
+        int p = place_of(i, n, feet, at);
         if (p != -9 && F(y) >= top_of(p, lift[i]))
             return i;
     }

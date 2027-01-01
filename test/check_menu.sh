@@ -3,14 +3,15 @@
 # Check stick in QEMU by the keyboard. A stick that was not ejected and has lost clusters is offered the check as the menu
 # comes up, and repaired. One with two files in the same place is pulled out and put in again and offered it both times,
 # turned down, then checked from Tools and left alone. A sound one is not asked about, and one with a default app starts
-# it in spite of the mark. Saves pictures. Needs what test/qemu.sh and test/check.sh need, and mtools.
+# it in spite of the mark. The last is pulled out while Settings are up: they go, and Tools has Remove trapdoor alone until
+# it is in again. Saves pictures. Needs what test/qemu.sh and test/check.sh need, and mtools.
 # usage: test/check_menu.sh [output folder]
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-/tmp/trapdoor-check}
 mkdir -p "$out"
 sh "$here/../build.sh" "$out" -DQEMU > "$out/build.txt" 2>&1 || { cat "$out/build.txt"; exit 1; }
-for s in repair serious sound auto; do
+for s in repair serious sound auto pulled; do
     rm -f "$out/$s.img"; truncate -s 3G "$out/$s.img"; mkfs.vfat -F 32 -s 8 "$out/$s.img" > /dev/null
     head -c 300000 /dev/urandom > "$out/a.bin"
     mmd -i "$out/$s.img" ::Games ::trapdoor ::trapdoor/config
@@ -46,7 +47,7 @@ run() {
     w=$out/$1; shift
     stick="-drive if=none,id=s,format=raw,file=$w.img -device usb-storage,bus=x.0,drive=s"
     # one that can be pulled out and put in: QEMU 8.2 hangs on a disk that is added with device_add
-    [ "${w##*/}" = serious ] && stick="-drive if=none,id=s,format=raw,file=$w.img -device usb-bot,bus=x.0,id=b -device scsi-hd,bus=b.0,drive=s"
+    case ${w##*/} in serious | pulled) stick="-drive if=none,id=s,format=raw,file=$w.img -device usb-bot,bus=x.0,id=b -device scsi-hd,bus=b.0,drive=s" ;; esac
     rm -rf "$w"; mkdir "$w"
     mkfifo "$w/ser.in" "$w/ser.out"
     cat "$w/ser.out" > "$w/serial.txt" &
@@ -65,6 +66,12 @@ run() {
         case ${w##*/} in
         repair) keys ret; sleep 3; save 2-found ;;
         serious) keys down ret; save 1-turned-down; keys up ret down down down ret; sleep 3; save 2-found ;;
+        pulled)
+            keys ret down down down down ret; save 2-network
+            echo "qom-set /machine/peripheral/b attached false"; sleep 3; save 3-no-stick
+            keys ret; save 4-tools; keys ret; sleep 2       # Remove trapdoor, which wants a larger chip than this one
+            echo "qom-set /machine/peripheral/b attached true"; sleep 4; save 5-tools-again
+            keys up up ret; sleep 3; keys esc; save 6-start; echo quit; exit ;;
         sound) sleep 2; echo quit; exit ;;
         auto) sleep 12; save 2-later; echo quit; exit ;;
         esac
@@ -83,6 +90,7 @@ sum=$(sha256sum < "$out/serious.img")
 (run serious ret) &
 (run sound) &
 (run auto) &
+(run pulled) &
 wait
 grep -h 'check:' "$out/repair/serial.txt" "$out/serious/serial.txt"
 bad=0
@@ -93,5 +101,7 @@ grep -q 'shares its space' "$out/serious/serial.txt" || { echo "FAILED: not seen
 [ "$(grep -c 'stick: it was not ejected' "$out/serious/serial.txt")" = 2 ] || { echo "FAILED: nothing said of a stick put in later"; bad=1; }
 grep -q 'not ejected' "$out/sound/serial.txt" && { echo "FAILED: a sound stick"; bad=1; }
 grep -q 'not ejected' "$out/auto/serial.txt" && grep -q 'app: starting One' "$out/auto/serial.txt" || { echo "FAILED: the default app"; bad=1; }
+grep -q 'install: FAILED: the NAND is too small' "$out/pulled/serial.txt" && grep -q 'check: the stick is in order' "$out/pulled/serial.txt" ||
+    { echo "FAILED: Tools without a stick"; bad=1; }
 [ $bad = 0 ] && echo "check in the menu: ok"
 exit $bad

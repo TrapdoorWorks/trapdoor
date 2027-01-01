@@ -48,8 +48,9 @@
 #define FOOT        2               /* "Settings" and "Tools", side by side under the systems */
 static char app_label[APPS_MOST][6 + APP_NAME + 1];
 static int apps;
-static const char *boot_list[APPS_MOST + 1 + FOOT] = { "Settings", "Tools" };
-static int boot_count = FOOT;
+static const char *boot_list[APPS_MOST + 1 + FOOT] = { "Tools" };
+static int boot_count = 1;
+static int feet = 1;                /* FOOT, or 1 with no stick in: Settings are kept on it */
 /* the first page is the box of disks: each item's height, the one on its way into the drive and the one in it */
 #define ITEMS_MOST  (APPS_MOST + 1 + FOOT)
 /* and on the monitor their names: this many of the systems at once, more scroll, and "Settings" and "Tools" under them */
@@ -78,6 +79,7 @@ static const char *const setup_items[] = {
 };
 enum { DO_BACKUP, DO_RESTORE, DO_EXPORT, DO_CHECK, DO_INSTALL, DO_REMOVE };
 #define COUNT(a)    ((int)(sizeof a / sizeof *a))
+static int tools_from;              /* the first job on the page: DO_REMOVE with no stick in, the one that needs none */
 
 static const char *restore_items[BACKUPS_MOST + 1];    /* the backups on the stick, and "Back" */
 static int restoring;               /* 1: the page with them is up; 2: asking whether to write; 3: what
@@ -109,7 +111,7 @@ static uint64_t counter(uint64_t *hz)
 
 static int setup;                   /* the second page is up */
 static const char *const *items = boot_list;
-static int count = FOOT;
+static int count = 1;
 static int have_stock;              /* found: it heads the first page */
 static int moved;                   /* the highlight has been moved by hand */
 static int at, changed = 1;
@@ -254,7 +256,7 @@ static void config_change(int row)
 
     if (row == 0) {
         /* nothing, then every system there is now, then round again */
-        int n = boot_count - FOOT, i = -1;
+        int n = boot_count - feet, i = -1;
         for (int k = 0; k < n; k++)
             if (prefs_same(boot_list[k], prefs.autostart))
                 i = k;
@@ -281,7 +283,7 @@ static void config_change(int row)
     }
     config_fill();
     to_save = 1;
-    answer = have_stick ? "" : "no stick: this is not kept";
+    answer = "";
     changed = 1;
 }
 
@@ -305,7 +307,7 @@ static int top(void)
 /* how far apart the rows are on this page */
 static int row_apart(void)
 {
-    return items == setup_items ? TOOLS_ROW : items == config_items ? CONFIG_ROW : ROW;
+    return items == setup_items || items == setup_items + DO_REMOVE ? TOOLS_ROW : items == config_items ? CONFIG_ROW : ROW;
 }
 
 /* where row i is, or -1000 when it is not a row or is scrolled out of sight. On Tools, "Back" is the very last line and the jobs are in the middle of the room above it */
@@ -314,7 +316,7 @@ static int row_y(int i)
     if (restoring >= 3)
         return MONITOR_Y + FOUND_TOP + i * ROW;
     if (row_apart() != ROW && i < count - 1)
-        return MONITOR_Y + TOOLS_TOP + i * row_apart();
+        return MONITOR_Y + TOOLS_TOP + (i + (items == setup_items + DO_REMOVE ? 2 : 0)) * row_apart();
     if (setup && !restoring && !picking)
         return i == count - 1 ? MONITOR_Y + BACK_ROW : MONITOR_Y + JOBS + i * (count > 6 ? JOB_ROW - 1 : JOB_ROW);
     if (listing()) {
@@ -324,7 +326,7 @@ static int row_y(int i)
         return i >= list_scroll && i < list_scroll + rows ? top() + (i - list_scroll) * ROW : -1000;
     }
     if (first_page()) {
-        if (i >= count - FOOT)
+        if (i >= count - feet)
             return BOOT_FOOT;
         return i >= boot_scroll && i < boot_scroll + BOOT_SHOWN ? BOOT_TOP + (i - boot_scroll) * ROW : -1000;
     }
@@ -335,7 +337,7 @@ static int row_y(int i)
 static void follow(void)
 {
     if (first_page()) {
-        int systems = count - FOOT;
+        int systems = count - feet;
         if (at < systems && at < boot_scroll)
             boot_scroll = at;
         if (at < systems && at >= boot_scroll + BOOT_SHOWN)
@@ -367,6 +369,15 @@ static void move(int by)
     changed = 1;
 }
 
+/* the jobs there are, with the highlight on one of them */
+static void tools_fill(int job)
+{
+    tools_from = have_stick ? 0 : DO_REMOVE;
+    items = setup_items + tools_from;
+    count = COUNT(setup_items) - tools_from;
+    at = job > tools_from ? job - tools_from : 0;
+}
+
 static void page(int second)
 {
     int configuring_was = configuring;
@@ -374,10 +385,14 @@ static void page(int second)
     if (!second)
         backup_forget(), files_forget();    /* leaving Tools: what was said there goes with it */
     setup = second;
-    items = second ? setup_items : boot_list;
-    count = second ? COUNT(setup_items) : boot_count;
-    at = second ? 0 : count - 1;                /* coming back, "Tools" is where we were */
-    if (configuring_was)
+    if (second) {
+        tools_fill(0);
+    } else {
+        items = boot_list;
+        count = boot_count;
+        at = count - 1;                         /* coming back, "Tools" is where we were */
+    }
+    if (configuring_was && feet == FOOT)
         at = count - 2;                         /* or "Settings" */
     follow();
     answer = "";
@@ -416,7 +431,7 @@ static void restore_page(int up)
         backup_list();
     } else {
         page(1);
-        at = DO_RESTORE;
+        tools_fill(DO_RESTORE);
     }
 }
 
@@ -431,7 +446,7 @@ static void install_leave(void)
     install_forget();
     backup_forget();
     page(1);
-    at = at_was;
+    tools_fill(at_was);
 }
 
 /* what the check found: with a question, when it can be repaired here */
@@ -452,7 +467,7 @@ static void found_leave(int repair)
     files_found_done();
     restoring = 0;
     page(1);
-    at = DO_CHECK;
+    tools_fill(DO_CHECK);
     if (repair)
         files_check(1);
 }
@@ -468,7 +483,7 @@ static int chosen_disk(void)
 {
     if (restoring == 4)
         return offer_at < boot_count ? offer_at : 0;
-    return first_page() ? at : configuring ? boot_count - 2 : boot_count - 1;
+    return first_page() ? at : configuring ? boot_count - feet : boot_count - 1;
 }
 
 /* the stick was not ejected: ask, over the first page */
@@ -496,7 +511,7 @@ static void offer_leave(int check)
     restoring = 0;
     if (check) {
         page(1);
-        at = DO_CHECK;
+        tools_fill(DO_CHECK);
         files_check(0);
         return;
     }
@@ -531,7 +546,7 @@ static void config_page(void)
     items = config_items;
     count = COUNT(config_items);
     at = 0;
-    answer = have_stick ? "" : "put a stick in to keep these";
+    answer = "";
     changed = 1;
 }
 
@@ -543,7 +558,7 @@ static void network_page(void)
     items = net_items;
     count = COUNT(net_items);
     at = 0;
-    answer = have_stick ? "" : "put a stick in for file access";
+    answer = "";
     changed = 1;
 }
 
@@ -561,13 +576,9 @@ static void time_page(void)
 /* the time zone, half an hour on or back */
 static void zone_by(int step)
 {
-    if (!have_stick) {
-        answer = "put a stick in first";
-    } else {
-        network_zone_by(step);
-        answer = "";
-        config_fill();
-    }
+    network_zone_by(step);
+    answer = "";
+    config_fill();
     changed = 1;
 }
 
@@ -580,8 +591,6 @@ static void time_choose(void)
         at = 5;                                     /* "Time" is where we were */
     } else if (at == TIME_ZONE) {
         zone_by(1);
-    } else if (at == TIME_SERVER && !have_stick) {
-        answer = "put a stick in first";
     } else if (at == TIME_SERVER) {
         const char *now = network_time_server();
         password_length = (int)strlen(now);
@@ -735,8 +744,6 @@ static void network_choose(void)
         at = 4;                                     /* "Network" is where we were */
     } else if (at == NET_WIFI && !wifi_present()) {
         answer = !strcmp(network_wifi(), "not supported") ? "this adapter is not supported" : "plug in a Wi-Fi adapter";
-    } else if (at && !have_stick) {
-        answer = "put a stick in first";            /* the settings are kept on it, and it is what is served */
     } else if (at == NET_WIFI) {
         pick_page();
     } else if (at == NET_ADDRESS) {
@@ -857,15 +864,16 @@ static void choose(void)
         changed = 1;
         return;
     }
-    if (setup && at == DO_RESTORE) {
+    int job = at + tools_from;                  /* on Tools */
+    if (setup && job == DO_RESTORE) {
         restore_page(1);
         return;
     }
-    if (!setup && at == count - 2) {            /* Settings */
+    if (!setup && feet == FOOT && at == count - 2) {            /* Settings */
         config_page();
         return;
     }
-    if (!setup && at < count - FOOT) {
+    if (!setup && at < count - feet) {
         take(at);
         return;
     }
@@ -877,32 +885,28 @@ static void choose(void)
         page(0);
         return;
     }
-    if (setup && (at == DO_EXPORT || at == DO_CHECK)) {
+    if (setup && (job == DO_EXPORT || job == DO_CHECK)) {
         backup_forget();
-        if (at == DO_EXPORT)
+        if (job == DO_EXPORT)
             files_start();
         else
             unclean = 0, files_check(0);
         changed = 1;
         return;
     }
-    if (setup && at == DO_BACKUP) {             /* its name first, when there is a stick to put it on */
+    if (setup && job == DO_BACKUP) {             /* its name first */
         files_forget();
-        if (have_stick) {
-            backup_forget();
-            naming = 1;
-            typed_length = 0;
-            typed[0] = 0;
-        } else {
-            backup_start("");                   /* which says to put one in */
-        }
+        backup_forget();
+        naming = 1;
+        typed_length = 0;
+        typed[0] = 0;
         answer = "";
         changed = 1;
         return;
     }
-    if (setup && (at == DO_INSTALL || at == DO_REMOVE)) {      /* it checks first */
+    if (setup && (job == DO_INSTALL || job == DO_REMOVE)) {      /* it checks first */
         files_forget();
-        install_request(at == DO_REMOVE);
+        install_request(job == DO_REMOVE);
     }
     changed = 1;
 }
@@ -920,14 +924,16 @@ static void boot_fill(void)
         boot_list[n++] = "The A1200";
     for (int i = 0; i < apps; i++)
         boot_list[n++] = app_label[i];
-    boot_list[n++] = "Settings";
+    feet = have_stick ? FOOT : 1;
+    if (have_stick)
+        boot_list[n++] = "Settings";
     boot_list[n++] = "Tools";
     boot_count = n;
     if (!first_page())
         return;
     count = n;
     at = 0;
-    for (int i = 0; !was[0] && prefs.remember && i < n - FOOT; i++)
+    for (int i = 0; !was[0] && prefs.remember && i < n - feet; i++)
         if (prefs_same(boot_list[i], prefs.last))
             at = i;
     for (int i = 0; was[0] && i < n; i++)
@@ -939,7 +945,7 @@ static void boot_fill(void)
 
 void menu_stock_found(void)
 {
-    int foot = first_page() && moved && at >= count - FOOT ? count - at : 0;   /* 2 Settings, 1 Tools */
+    int foot = first_page() && moved && at >= count - feet ? count - at : 0;   /* 2 Settings, 1 Tools */
 
     have_stock = 1;
     boot_fill();
@@ -951,9 +957,9 @@ void menu_apps(const struct app *list, int n)
 {
     char now[sizeof app_label[0]] = "";
 
-    if (first_page() && moved && at < count - FOOT && strlen(boot_list[at]) < sizeof now)
+    if (first_page() && moved && at < count - feet && strlen(boot_list[at]) < sizeof now)
         memcpy(now, boot_list[at], strlen(boot_list[at]) + 1);      /* its label may be about to be written over */
-    int foot = first_page() && moved && at >= count - FOOT ? count - at : 0;
+    int foot = first_page() && moved && at >= count - feet ? count - at : 0;
 
     apps = n > APPS_MOST ? APPS_MOST : n;
     for (int i = 0; i < apps; i++) {
@@ -996,19 +1002,50 @@ void menu_return(void)
     stopped_counting = 1;       /* or the default app would start again by itself */
 }
 
+/* A stick was put in or taken out: what needs one comes and goes. Nothing runs at such a time */
+static void stick_changed(void)
+{
+    if (have_stick) {
+        if (setup && !restoring)
+            tools_fill(at + tools_from);
+        return;
+    }
+    naming = 0;
+    password_done(0);
+    if (configuring) {                          /* Settings and the pages behind it */
+        page(0);
+        moved = 0;
+    } else if (restoring == 3) {                /* what was found on that stick */
+        found_leave(0);
+    } else if (restoring == 2 && asking_install) {
+        if (!install_removing())
+            install_leave();
+    } else if (restoring == 1 || restoring == 2) {      /* what a restore said stays: it may have asked for this */
+        holding = 0;
+        restore_forget();
+        restoring = 0;
+        page(1);
+        tools_fill(DO_RESTORE);
+    } else if (setup && !restoring) {
+        tools_fill(at + tools_from);
+    }
+}
+
 void menu_prefs(const struct prefs *p, int stick)
 {
+    int changes = have_stick != stick;
+
     have_stick = stick;
     if (p)
         prefs = *p;
     else
         prefs_default(&prefs);
     to_save = 0;
-    if (!stick)
-        password_done(0);                       /* nowhere to keep it */
+    if (changes)
+        stick_changed();
     if (configuring) {
         config_fill();
-        answer = stick ? "" : networking ? "put a stick in for file access" : "put a stick in to keep these";
+        answer = "";
     } else if (first_page()) {
         boot_fill();
     }
@@ -1048,7 +1085,7 @@ static void count_down(void)
 {
     int target = -1;
 
-    for (int i = 0; i < boot_count - FOOT; i++)
+    for (int i = 0; i < boot_count - feet; i++)
         if (prefs.autostart[0] && prefs_same(boot_list[i], prefs.autostart))
             target = i;
     if (!on || crash || stopped_counting || !at_start() || target < 0 || backup_running() || files_running() || network_receiving()) {
@@ -1115,7 +1152,7 @@ static void tray_step(void)
         if ((now - flying) * 1000 / hz < TRAY_FLIGHT_MS)
             return;
         flying = 0;
-        for (int i = 0; first_page() && i < count - FOOT; i++)
+        for (int i = 0; first_page() && i < count - feet; i++)
             if (!strcmp(boot_list[i], taken)) {
                 inserted = 1;
                 at = i;
@@ -1386,7 +1423,7 @@ static int row_at(int x, int y)
         return -1;
     for (int i = 0; i < count; i++)
         if (row_y(i) >= 0 && y >= row_y(i) && y < row_y(i) + row_apart() &&
-            (!first_page() || i < count - FOOT || (i == count - 1) == (x >= LEFT + WIDE / 2)))
+            (!first_page() || i < count - feet || feet == 1 || (i == count - 1) == (x >= LEFT + WIDE / 2)))
             return i;
     return -1;
 }
@@ -1404,7 +1441,7 @@ static int second_click(void)
     int x = px - click_x, y = py - click_y;
 
     if (!clicked || (now - clicked) * 1000 / hz > DOUBLE_MS || x < -DOUBLE_NEAR || x > DOUBLE_NEAR || y < -DOUBLE_NEAR ||
-        y > DOUBLE_NEAR || at >= count - FOOT || strcmp(boot_list[at], click_name))
+        y > DOUBLE_NEAR || at >= count - feet || strcmp(boot_list[at], click_name))
         return 0;
     clicked = 0;
     return 1;
@@ -1452,7 +1489,7 @@ void menu_mouse(int buttons, int dx, int dy)
     int click = (buttons & 1) && !held;
     if (first_page()) {                                 /* the disks move when flipped: only a click does that */
         int cap = key_at(px, py), row = row_at(px, py);
-        int disk = row >= 0 ? row : tray_hit(count, at, lift, px, py);
+        int disk = row >= 0 ? row : tray_hit(count, feet, at, lift, px, py);
         if (click && !flying && second_click()) {
             choose();
         } else if (click && !flying && cap >= 0) {
@@ -1465,7 +1502,7 @@ void menu_mouse(int buttons, int dx, int dy)
             int was = at;
             if (disk != at)
                 move(disk - at);
-            if (disk < count - FOOT)                    /* a disk: a second click starts it */
+            if (disk < count - feet)                    /* a disk: a second click starts it */
                 first_click();
             else if (disk == was || row >= 0)           /* the cards behind them, and their names under the list */
                 choose();
@@ -1674,7 +1711,7 @@ static int tray_fill(struct tray_item *item)
     };
 
     for (int i = 0; i < boot_count; i++) {
-        if (i >= boot_count - FOOT) {
+        if (i >= boot_count - feet) {
             item[i] = (struct tray_item){ .divider = 1 };
         } else if (have_stock && i == 0) {
             item[i] = stock;
@@ -1701,16 +1738,16 @@ static void draw_more(int y, int rows, int above, int below)
 static void draw_names(void)
 {
     static const char *const wait[] = { "looking   ", "looking.  ", "looking.. ", "looking..." };
-    int systems = count - FOOT;
+    int systems = count - feet;
 
     if (!systems && !looked) {
         scene_line(wait[dots], 90, 4, PICKED, 0);
         scene_line("for your disks", 144, 2, TEXT, 0);
     } else if (!systems) {
-        scene_line("no disks on the stick", 104, 2, FAINT, 0);
+        scene_line(have_stick ? "no disks on the stick" : "no stick", 104, 2, FAINT, 0);
     }
     for (int i = 0; i < count; i++) {
-        int y = row_y(i), foot = i >= systems, half = WIDE / 2;
+        int y = row_y(i), foot = i >= systems && feet == FOOT, half = WIDE / 2;
         char name[27];                              /* what fits between the triangles; a longer one is cut */
         int n = 0;
 
@@ -1722,7 +1759,7 @@ static void draw_names(void)
         if (boot_list[i][n])
             name[n - 1] = name[n - 2] = name[n - 3] = '.';
         if (i == at)
-            screen_fill(LEFT + (i == count - 1 ? half : 0), y, foot ? half : WIDE, ROW - 2, PICKED);
+            screen_fill(LEFT + (foot && i == count - 1 ? half : 0), y, foot ? half : WIDE, ROW - 2, PICKED);
         scene_line_at(name, !foot ? 0 : i == count - 1 ? half / 2 : -half / 2, y - MONITOR_Y + 5, 2,
                       i == at ? UNDER : TEXT, 0);
     }
@@ -1809,7 +1846,7 @@ void menu_draw(void)
     int ms = flying ? (int)((now - flying) * 1000 / hz) : 0;
     int gone = flying || (inserted && first_page()) ? chosen : -1;
     tray_drive((flying && ms > 1050) || inserted);
-    tray_draw(item, items_in, chosen, lift, gone);
+    tray_draw(item, items_in, feet, chosen, lift, gone);
     if (flying)
         tray_flight(&item[chosen], ms);
     scene_line("TRAPDOOR", 14, 4, 0, 1);
