@@ -14,6 +14,19 @@ typedef int (*write_raw_t)(uint32_t lba, uint32_t count, void *data, int write);
 #define H6_WRITE_MOST       4096    /* bytes in a file */
 #define H6_WRITE_NAME_MOST  104     /* characters in its name: 100 and ".cfg" */
 
+/* where the stick's FAT32 or exFAT volume has what, for check_h6.c. In sectors, from the stick's start where a place */
+typedef struct {
+    int exfat;
+    uint32_t base, length;
+    uint32_t fat, fat_size, copies; /* the first table that is written, one table's size, how many are written */
+    uint32_t heap, clusters, root;
+    uint32_t fsinfo;            /* FAT32: its sector, counted from base, or 0 */
+    unsigned shift;             /* a cluster is 1 << shift sectors */
+} h6_volume_t;
+
+/* find it, as every call below does: 0, or -1 with a short reason in err. Nothing is checked further, or written */
+int h6_find_volume(write_raw_t raw, h6_volume_t *out, char *err, uint32_t errlen);
+
 /*
  * Create or replace the file at path, such as "baremetal/configs/My setup.cfg", with size bytes (0..H6_WRITE_MOST).
  * The folders must exist. Names are matched ignoring case; the file's name is printable ASCII that FAT allows.

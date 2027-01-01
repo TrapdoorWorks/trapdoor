@@ -5,6 +5,7 @@
 #include "backup.h"
 #include "restore.h"
 #include "console.h"
+#include "files.h"
 #include "menu.h"
 #include "monitor.h"
 #include "nand.h"
@@ -22,6 +23,7 @@ static const char help[] =
     "nand sum BLOCK [COUNT]   a checksum of each block, as in a backup\n"
     "backup [NAME|stop] the NAND to the stick\n"
     "compare [N]       list the backups; check number N against the NAND\n"
+    "check [repair]    look at the stick's file system; put right what can be\n"
     "crash             crash on purpose, to see the report\n"
     "power             as the power button: switch the menu on or off\n"
     "A register whose clock is off can stop the machine dead: then only the power plug helps.\n";
@@ -115,6 +117,8 @@ static void run(char *line)
         if (has_a)
             restore_request((int)a, has_b && b == 1);
 #endif
+    } else if (same(command, "check")) {
+        files_check(same(first, "repair"));
     } else if (same(command, "power")) {
         menu_power();
     } else if (same(command, "crash")) {

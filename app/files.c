@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only
- * The owner's files off stock and onto the stick (extract.c says which). The NAND is only read. It runs as one call,
- * which lets the rest of the program have its turn through app_pump().
+ * The owner's files off stock and onto the stick (extract.c says which), the NAND only read; and the check of the stick.
+ * Each runs as one call, which lets the rest of the program have its turn through app_pump().
  */
 #include <string.h>
 #include "backup.h"
@@ -10,13 +10,20 @@
 #include "nand.h"
 #include "restore.h"
 #include "stock_items.h"
+#include "store_h6.h"
 #include "support.h"
 #include "thea_nand.h"
 #include "usb_h6.h"
 
-static int wanted, running, stop, changed, percent = -1;
+/* for the check: ordinary memory nobody else uses, as it is too large to be the program's own */
+#define CLAIMED     ((uint8_t *)0x49000000UL)   /* H6_CHECK_ROOM, 32 MB */
+#define CACHE       ((uint8_t *)0x4b000000UL)   /* H6_CHECK_CACHE, 16 MB */
+
+static int wanted, doing, running, stop, changed, percent = -1;
 static char status[96];
 static struct thea_ftl *ftl;
+static h6_check_t found;
+static int to_show;
 
 static void say(const char *a, const char *b)
 {
@@ -30,13 +37,40 @@ static void say(const char *a, const char *b)
     changed = 1;
 }
 
-void files_start(void)
+static void want(int what)
 {
     if (!running && !wanted) {
-        wanted = 1;
+        wanted = what;
+        stop = 0;
+        to_show = 0;
         percent = -1;
         say("starting", 0);
     }
+}
+
+void files_start(void)
+{
+    want(FILES_EXPORT);
+}
+
+void files_check(int repair)
+{
+    want(repair ? FILES_REPAIR : FILES_CHECK);
+}
+
+const h6_check_t *files_found(void)
+{
+    return to_show ? &found : 0;
+}
+
+void files_found_done(void)
+{
+    to_show = 0;
+}
+
+int files_doing(void)
+{
+    return running ? doing : FILES_NOTHING;
 }
 
 void files_stop(void)
@@ -171,16 +205,87 @@ static void run(void)
         say("copied to TheA1200Export. they are yours: do not share them", 0);
 }
 
+/* "1234 files", with "s" only when it is not one */
+static char *put_count(char *to, uint32_t n, const char *what)
+{
+    char r[12];
+    int k = 0;
+
+    for (uint32_t x = n; k == 0 || x; x /= 10)
+        r[k++] = (char)('0' + x % 10);
+    while (k)
+        *to++ = r[--k];
+    *to++ = ' ';
+    while (*what)
+        *to++ = *what++;
+    if (n != 1)
+        *to++ = 's';
+    *to = 0;
+    return to;
+}
+
+static int check_progress(const h6_check_t *so_far, int at)
+{
+    static uint64_t said;
+    uint64_t hz, now = ticks();
+
+    __asm__ volatile("mrs %0, CNTFRQ_EL0" : "=r"(hz));
+    if (now - said > hz / 4) {                  /* each time, the whole screen is drawn again */
+        char text[64];
+        put_count(text, so_far->files, "file");
+        if (strcmp(text, status) || at != percent) {
+            percent = at;
+            say(text, 0);
+        }
+        said = now;
+    }
+    breathe();
+    return stop;
+}
+
+static void check(int repair)
+{
+    static const h6_check_io_t io = { usb_h6_disk, usb_h6_disk_flush, check_progress, CLAIMED, CACHE };
+    char text[64];
+    const char *why;
+
+    if (!usb_h6_disk_sectors()) {
+        say("put a USB stick in first", 0);
+        return;
+    }
+    why = repair ? h6_check_repair(&io, &found) : h6_check(&io, &found);
+    percent = -1;
+    if (repair)
+        h6_store_changed();
+    kprintf("check: %d files, %d folders; marked %d, lost %d, unmarked %d, too long %d, copies differ %d, count %d, serious %d\n",
+            (int)found.files, (int)found.folders, found.marked, (int)found.lost, (int)found.unmarked, (int)found.trims,
+            (int)found.differ, found.count_wrong, (int)found.serious);
+    if (found.serious)
+        kprintf("check: %s: %s\n", found.where[0] ? found.where : "the stick", found.what);
+    if (found.serious || (!repair && !why && h6_check_wanted(&found))) {
+        status[0] = 0;
+        to_show = 1;
+    } else if (why) {
+        say(stop ? "stopped: nothing was changed" : why, 0);
+    } else {
+        put_count(text, found.files, "file");
+        say(repair ? "the stick is repaired: " : "the stick is in order: ", text);
+    }
+}
+
 void files_step(void)
 {
     if (!wanted || running || backup_running() || restore_running())
         return;
+    doing = wanted;
     wanted = 0;
-    stop = 0;
     running = 1;
     changed = 1;
-    run();
+    if (doing == FILES_EXPORT)
+        run();
+    else
+        check(doing == FILES_REPAIR);
     running = 0;
     changed = 1;
-    kprintf("files: %s\n", status);
+    kprintf("%s: %s\n", doing == FILES_EXPORT ? "files" : "check", status);
 }

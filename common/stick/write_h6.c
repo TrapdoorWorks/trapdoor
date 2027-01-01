@@ -66,15 +66,7 @@ static write_raw_t disk;
 static const char *why;
 static uint32_t now;
 
-struct volume {
-    int exfat;
-    uint32_t base, length;      /* the volume, in sectors of the stick */
-    uint32_t fat, fat_size, copies; /* the first table that is written, one table's size, how many are written */
-    uint32_t heap, clusters, root;
-    uint32_t fsinfo;            /* FAT32: its sector, or 0 */
-    unsigned shift;             /* a cluster is 1 << shift sectors */
-};
-static struct volume v;
+static h6_volume_t v;
 
 static uint8_t window[WINDOW * SECTOR] __attribute__((aligned(64)));
 static uint32_t window_first, window_count;
@@ -1698,7 +1690,7 @@ static int move(const char *path, const char *new_name)
 
 struct __attribute__((may_alias)) job {
     write_raw_t raw;
-    struct volume v;
+    h6_volume_t v;
     uint32_t boot;              /* a sum over the boot sector: is it still the same stick? */
     uint32_t size, sectors, sector;     /* bytes; sectors to write, and written */
     uint32_t need, have;        /* clusters wanted, and taken so far */
@@ -2280,6 +2272,15 @@ static int told(int r, const char *otherwise, char *err, uint32_t errlen)
         err[i] = 0;
     }
     return r;
+}
+
+int h6_find_volume(write_raw_t raw, h6_volume_t *out, char *err, uint32_t errlen)
+{
+    begin(raw);
+    int r = busy() ? -1 : find_volume();
+    if (r > 0)
+        *out = v;
+    return told(r > 0 ? 0 : -1, "no FAT32 or exFAT on the stick", err, errlen);
 }
 
 int h6_make_dir(write_raw_t raw, const char *path, char *err, uint32_t errlen)

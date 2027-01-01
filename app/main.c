@@ -349,7 +349,8 @@ static void prefs_step(void)
         h6_make_dir(stick_write, "trapdoor/config", why, sizeof why) ||
         h6_write_file(stick_write, "trapdoor/config/prefs.txt", text, n, why, sizeof why)) {
         kprintf("prefs: not saved: %s\n", why);
-        menu_answer(why);              /* the reason: "the stick was not ejected...", say */
+        static const char unclean[] = "the stick was not ejected";
+        menu_answer(memcmp(why, unclean, sizeof unclean - 1) ? why : "not saved. the stick was not ejected: use Check stick in Tools");
         return;
     }
     usb_h6_disk_flush();

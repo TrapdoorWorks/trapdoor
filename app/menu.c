@@ -32,9 +32,10 @@
 
 #define TOP     (MONITOR_Y + 55)    /* the first row */
 #define ROW     26
-#define JOBS    50                  /* on Tools, from the monitor's top: the first job, */
+#define JOBS    50                  /* on Settings and the like, from the monitor's top: the first row, */
 #define JOB_ROW 24                  /* each one's height there, */
-/* five jobs end at 170, above the note */
+#define TOOLS_TOP 46                /* and on Tools, which has six jobs: they end above a note of two lines */
+#define TOOLS_ROW 21
 #define BACK_ROW 207                /* "Back", */
 #define JOBS_NOTE 192               /* and between them what was last said */
 #define LEFT    (MONITOR_X + 16)
@@ -69,19 +70,24 @@ static const char *const setup_items[] = {
     "Backup",
     "Restore",
     "Export",
+    "Check stick",
     "Install",
     "Remove trapdoor",
     "Back",
 };
+enum { DO_BACKUP, DO_RESTORE, DO_EXPORT, DO_CHECK, DO_INSTALL, DO_REMOVE };
 #define COUNT(a)    ((int)(sizeof a / sizeof *a))
 
 static const char *restore_items[BACKUPS_MOST + 1];    /* the backups on the stick, and "Back" */
-static int restoring;               /* 1: the page with them is up; 2: asking whether to write */
+static int restoring;               /* 1: the page with them is up; 2: asking whether to write; 3: what
+                                     * a check of the stick found */
 #define LIST_SHOWN  5               /* backups on the screen at once; more scroll */
 static int list_scroll;             /* the first shown */
 static int naming;                  /* a new backup's name is being typed */
 static char typed[BACKUP_NAME_MOST + 1];
 static int typed_length;
+#define FOUND_TOP   156             /* on that page, from the monitor's top: "Repair", or "Back" alone */
+static const char *const found_items[] = { "Repair", "Back" };
 static const char *confirm_items[] = { "Restore: hold 3 sec", "Back" };
 static int asking_install;          /* the question being asked is Install's or Remove's, not Restore's */
 #define HOLD_SECONDS    3
@@ -286,6 +292,10 @@ static int top(void)
 /* where row i is, or -1000 when it is not a row or is scrolled out of sight. On Tools, "Back" is the very last line and the jobs are in the middle of the room above it */
 static int row_y(int i)
 {
+    if (restoring == 3)
+        return MONITOR_Y + FOUND_TOP + i * ROW;
+    if (items == setup_items && i < count - 1)
+        return MONITOR_Y + TOOLS_TOP + i * TOOLS_ROW;
     if (setup && !restoring && !picking)
         return i == count - 1 ? MONITOR_Y + BACK_ROW : MONITOR_Y + JOBS + i * (count > 6 ? JOB_ROW - 1 : JOB_ROW);
     if (listing()) {
@@ -387,14 +397,14 @@ static void restore_page(int up)
         backup_list();
     } else {
         page(1);
-        at = 1;                                 /* "Restore" is where we were */
+        at = DO_RESTORE;
     }
 }
 
 /* leaving the question about Install or Remove */
 static void install_leave(void)
 {
-    int at_was = install_removing() ? 4 : 3;
+    int at_was = install_removing() ? DO_REMOVE : DO_INSTALL;
 
     holding = 0;
     asking_install = 0;
@@ -403,6 +413,29 @@ static void install_leave(void)
     backup_forget();
     page(1);
     at = at_was;
+}
+
+/* what the check found: with a question, when it can be repaired here */
+static void found_page(void)
+{
+    int ask = h6_check_wanted(files_found());
+
+    restoring = 3;
+    items = ask ? found_items : found_items + 1;
+    count = ask ? 2 : 1;
+    at = count - 1;                             /* on "Back" */
+    answer = "";
+    changed = 1;
+}
+
+static void found_leave(int repair)
+{
+    files_found_done();
+    restoring = 0;
+    page(1);
+    at = DO_CHECK;
+    if (repair)
+        files_check(1);
 }
 
 static void config_page(void)
@@ -713,6 +746,10 @@ static void choose(void)
             config_change(at);
         return;
     }
+    if (restoring == 3) {
+        found_leave(at < count - 1);
+        return;
+    }
     if (restoring == 2) {
         uint64_t hz;
         if (at == 1 && asking_install)
@@ -732,7 +769,7 @@ static void choose(void)
         changed = 1;
         return;
     }
-    if (setup && at == 1) {                     /* Restore */
+    if (setup && at == DO_RESTORE) {
         restore_page(1);
         return;
     }
@@ -752,13 +789,16 @@ static void choose(void)
         page(0);
         return;
     }
-    if (setup && at == 2) {                     /* Export */
+    if (setup && (at == DO_EXPORT || at == DO_CHECK)) {
         backup_forget();
-        files_start();
+        if (at == DO_EXPORT)
+            files_start();
+        else
+            files_check(0);
         changed = 1;
         return;
     }
-    if (setup && at == 0) {                     /* Backup: its name first, when there is a stick to put it on */
+    if (setup && at == DO_BACKUP) {             /* its name first, when there is a stick to put it on */
         files_forget();
         if (have_stick) {
             backup_forget();
@@ -772,9 +812,9 @@ static void choose(void)
         changed = 1;
         return;
     }
-    if (setup && (at == 3 || at == 4)) {        /* Install, Remove: it checks first */
+    if (setup && (at == DO_INSTALL || at == DO_REMOVE)) {      /* it checks first */
         files_forget();
-        install_request(at == 4);
+        install_request(at == DO_REMOVE);
     }
     changed = 1;
 }
@@ -1032,6 +1072,8 @@ void menu_tick(void)
         holding = 0;
         changed = 1;
     }
+    if (!restoring && setup && !configuring && files_found() && !files_running())
+        found_page();
     if (!holding)
         return;
     uint64_t hz, held_for = counter(&hz) - holding;
@@ -1165,6 +1207,8 @@ static void key_down(uint8_t k, int shift)
     }
     if (k == 0x29 && asking_install)                /* Esc */
         install_leave();
+    else if (k == 0x29 && restoring == 3)
+        found_leave(0);
     else if (k == 0x29 && restoring)
         restore_page(0);
     else if (flying) {                              /* only Esc, which puts the disk back */
@@ -1504,6 +1548,21 @@ static void draw_password(void)
     scene_line("Esc: cancel", 204, 2, FAINT, 0);
 }
 
+/* a number, written out: its text */
+static const char *number_text(char *to, uint32_t v)
+{
+    char r[12];
+    int n = 0, k = 0;
+
+    do
+        r[n++] = (char)('0' + v % 10);
+    while (v /= 10);
+    while (n)
+        to[k++] = r[--n];
+    to[k] = 0;
+    return to;
+}
+
 /* what the box holds now: the systems, then the two dividers */
 static int tray_fill(struct tray_item *item)
 {
@@ -1577,6 +1636,47 @@ static void draw_names(void)
         note_line(note, 213, note != status ? PICKED : FAINT);
 }
 
+/* what the check found, above "Repair" and "Back" */
+static void draw_found(void)
+{
+    const h6_check_t *f = files_found();
+    const char *lines[5];
+    char size[48], name[31], more[48];
+    int n = 0;
+
+    if (f->serious) {
+        int length = (int)strlen(f->where), from = length > 30 ? length - 30 : 0;
+        memcpy(name, f->where + from, (size_t)(length - from) + 1);
+        if (from)
+            name[0] = name[1] = '.';
+        lines[n++] = length ? name : "the stick:";
+        lines[n++] = f->what;
+        if (f->serious > 1) {
+            text(more, "and more like it: ", number_text(size, f->serious - 1));
+            lines[n++] = more;
+        }
+        lines[n++] = "nothing was changed";
+    } else {
+        if (f->marked)
+            lines[n++] = "it was not ejected";
+        if (f->lost) {
+            uint64_t kb = (f->lost_bytes + 1023) / 1024;
+            number_text(name, (uint32_t)(kb > 9999 ? kb / 1024 : kb));
+            text(size, name, kb > 9999 ? " MB is in no file" : " KB is in no file");
+            lines[n++] = size;
+        }
+        if (f->trims)
+            lines[n++] = "files have room past their end";
+        if (f->differ || f->unmarked || f->count_wrong)
+            lines[n++] = "its tables do not agree";
+    }
+    scene_line(f->serious ? "check this stick on a PC" : "the stick can be repaired", 60, 2, TEXT, 0);
+    for (int i = 0; i < n; i++)
+        scene_line(lines[i], 84 + 18 * i, 2, PICKED, 0);
+    if (!f->serious && f->lost)
+        note_line("what is in no file is given up", 213, FAINT);
+}
+
 static const char *ftp_note(void)
 {
     static char note[64];
@@ -1615,7 +1715,7 @@ void menu_draw(void)
         tray_flight(&item[chosen], ms);
     scene_line("TRAPDOOR", 14, 4, 0, 1);
     if (restoring)
-        scene_line(!asking_install ? "restore a backup" : install_removing() ? "remove trapdoor" :
+        scene_line(restoring == 3 ? "check stick" : !asking_install ? "restore a backup" : install_removing() ? "remove trapdoor" :
                    "install trapdoor", 46, 1, FAINT, 0);
     if (install_running()) {
         int r = install_running();
@@ -1648,14 +1748,17 @@ void menu_draw(void)
         return;
     }
     if (files_running()) {
-        scene_line("EXPORTING YOUR FILES", 100, 2, TEXT, 0);
+        int repairing = files_doing() == FILES_REPAIR;
+        scene_line(repairing ? "REPAIRING THE STICK" : files_doing() == FILES_CHECK ? "CHECKING THE STICK" :
+                   "EXPORTING YOUR FILES", 100, 2, TEXT, 0);
         note_line(files_status(), 140, PICKED);
         if (files_percent() >= 0) {
             screen_fill(LEFT + 20, MONITOR_Y + 158, WIDE - 40, 14, FAINT);
             screen_fill(LEFT + 20, MONITOR_Y + 158, (WIDE - 40) * files_percent() / 100, 14, PICKED);
         }
-        scene_line("leave the stick and power in", 190, 2, FAINT, 0);
-        scene_line("esc to stop", 243, 2, FAINT, 0);
+        scene_line(repairing ? "DO NOT UNPLUG ANYTHING" : "leave the stick and power in", 190, 2, repairing ? PICKED : FAINT, 0);
+        if (!repairing)
+            scene_line("esc to stop", 243, 2, FAINT, 0);
         screen_show(-1, -1);
         changed = 0;
         return;
@@ -1698,15 +1801,17 @@ void menu_draw(void)
         changed = 0;
         return;
     }
+    if (restoring == 3)
+        draw_found();
     for (int i = 0; i < count; i++) {
         if (row_y(i) < 0)
             continue;
         if (i == at)
-            screen_fill(LEFT, row_y(i), WIDE, ROW - 2, PICKED);
+            screen_fill(LEFT, row_y(i), WIDE, items == setup_items ? TOOLS_ROW + 1 : ROW - 2, PICKED);
         if (picking && i < picks)
             draw_network(i);
         else
-            scene_line(items[i], row_y(i) - MONITOR_Y + 5, 2, i == at ? UNDER : TEXT, 0);
+            scene_line(items[i], row_y(i) - MONITOR_Y + (items == setup_items ? 4 : 5), 2, i == at ? UNDER : TEXT, 0);
     }
     if (listing() && count - 1 > LIST_SHOWN)
         draw_more(top(), LIST_SHOWN, list_scroll > 0, list_scroll < count - 1 - LIST_SHOWN);
@@ -1719,7 +1824,8 @@ void menu_draw(void)
                        networking ? (network_ftp() && network_up() ? ftp_note() : "") :
                        setup && *files_status() ? files_status() :
                        setup && *backup_status() ? backup_status() : status;
-    note_line(note, picking ? 213 : setup && !restoring ? JOBS_NOTE : 220, note != status ? PICKED : FAINT);
+    if (restoring != 3)
+        note_line(note, picking ? 213 : setup && !restoring ? JOBS_NOTE : 220, note != status ? PICKED : FAINT);
     if (holding) {                                              /* how long still to hold */
         uint64_t hz, held_for = counter(&hz) - holding;
         int width = (int)((uint64_t)WIDE * held_for / (HOLD_SECONDS * hz));
