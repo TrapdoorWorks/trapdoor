@@ -37,6 +37,10 @@ typedef struct {
 #define H6_CHECK_ROOM       (32u << 20)
 #define H6_CHECK_CACHE      (16u << 20)
 
+/* only the marks, a few sectors: 1 if the stick was not ejected or has had errors, so that nothing would write to it; 0;
+ * -1 when they could not be read */
+int h6_check_marked(write_raw_t raw);
+
 /* look, and write nothing. 0 and what was found, or why it could not be done */
 const char *h6_check(const h6_check_io_t *io, h6_check_t *found);
 

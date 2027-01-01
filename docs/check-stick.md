@@ -4,6 +4,10 @@ Tools, Check stick. For a FAT32 or exFAT stick that was pulled out, or lost powe
 a stick carries a mark, and trapdoor and BareMetal1200 do not write to it until the mark is gone ("the stick was not
 ejected").
 
+trapdoor looks for the mark when it starts and when a stick is put in, and offers the check: **Check it** or **Not now** (Esc).
+It asks once for each stick, on the first screen; while another page is up it waits until that is left. A default app
+still starts by itself when its time is up, unless a key is pressed.
+
 It walks through every folder and compares what the files have with the stick's tables. That changes nothing, and Esc
 stops it. Then it says what it found.
 

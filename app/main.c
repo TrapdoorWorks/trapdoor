@@ -281,6 +281,8 @@ static int stick_read(uint32_t lba, uint32_t count, void *data)
 
 void machine_as_found(void);                /* below, for the machine only */
 
+static int stick_write(uint32_t lba, uint32_t count, void *data, int write);
+
 static struct app found[APPS_MOST];
 static int found_count;
 
@@ -327,6 +329,12 @@ static void apps_step(int again)
         kprintf("app: %s, %s\n", found[i].name, found[i].kernel);
     found_count = n;
     menu_apps(found, n);
+    if (!again || !have) {                      /* a stick is asked about once, when it is first seen */
+        int marked = have && h6_check_marked(stick_write) > 0;
+        if (marked)
+            kprintf("stick: it was not ejected\n");
+        menu_unclean(marked);
+    }
 }
 
 static int stick_write(uint32_t lba, uint32_t count, void *data, int write)

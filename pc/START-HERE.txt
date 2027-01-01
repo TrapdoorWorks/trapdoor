@@ -113,7 +113,7 @@ USING THE MENU
     Restore           writes a backup back. It first shows what differs; hold for 3 seconds to write
     Export            copies your Kickstarts, disks and built-in games to TheA1200Export on the stick.
                       They are licensed to you: do not share them
-    Check stick       for a stick that was pulled out too early, or when something says "the stick was not ejected".
+    Check stick       for a stick that was pulled out too early. trapdoor offers it by itself when such a stick is in.
                       It looks first and changes nothing; Repair puts right what it can. If it says to check the
                       stick on a PC: chkdsk X: /f, with the stick's letter
     Install           as in step 4

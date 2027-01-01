@@ -81,7 +81,11 @@ enum { DO_BACKUP, DO_RESTORE, DO_EXPORT, DO_CHECK, DO_INSTALL, DO_REMOVE };
 
 static const char *restore_items[BACKUPS_MOST + 1];    /* the backups on the stick, and "Back" */
 static int restoring;               /* 1: the page with them is up; 2: asking whether to write; 3: what
-                                     * a check of the stick found */
+                                     * a check of the stick found; 4: whether to check it at all */
+static int unclean;                 /* the stick was not ejected, and that is still to be said */
+static int offer_at, offer_moved;   /* the first page's highlight, for after the question */
+static char offer_name[6 + APP_NAME + 1];
+static const char *const offer_items[] = { "Check it", "Not now" };
 #define LIST_SHOWN  5               /* backups on the screen at once; more scroll */
 static int list_scroll;             /* the first shown */
 static int naming;                  /* a new backup's name is being typed */
@@ -307,7 +311,7 @@ static int row_apart(void)
 /* where row i is, or -1000 when it is not a row or is scrolled out of sight. On Tools, "Back" is the very last line and the jobs are in the middle of the room above it */
 static int row_y(int i)
 {
-    if (restoring == 3)
+    if (restoring >= 3)
         return MONITOR_Y + FOUND_TOP + i * ROW;
     if (row_apart() != ROW && i < count - 1)
         return MONITOR_Y + TOOLS_TOP + i * row_apart();
@@ -451,6 +455,71 @@ static void found_leave(int repair)
     at = DO_CHECK;
     if (repair)
         files_check(1);
+}
+
+/* the first page, or the question that can lie over it */
+static int at_start(void)
+{
+    return first_page() || restoring == 4;
+}
+
+/* the disk that stands up in the box */
+static int chosen_disk(void)
+{
+    if (restoring == 4)
+        return offer_at < boot_count ? offer_at : 0;
+    return first_page() ? at : configuring ? boot_count - 2 : boot_count - 1;
+}
+
+/* the stick was not ejected: ask, over the first page */
+static void offer_page(void)
+{
+    unclean = 0;
+    offer_at = at;
+    offer_moved = moved;
+    memcpy(offer_name, boot_list[at], strlen(boot_list[at]) + 1);
+    restoring = 4;
+    items = offer_items;
+    count = COUNT(offer_items);
+    at = 0;
+    answer = "";
+    count_shown = -1;                           /* a count that is on goes on, and is said here */
+    clicked = 0;
+    changed = 1;
+}
+
+static void boot_fill(void);
+
+/* back to the first page, whose list may have changed meanwhile, or on to the check */
+static void offer_leave(int check)
+{
+    restoring = 0;
+    if (check) {
+        page(1);
+        at = DO_CHECK;
+        files_check(0);
+        return;
+    }
+    items = boot_list;
+    count = boot_count;
+    at = 0;
+    moved = 0;
+    boot_fill();
+    moved = offer_moved;
+    for (int i = 0; moved && i < count; i++)
+        if (!strcmp(boot_list[i], offer_name))
+            at = i;
+    follow();
+    answer = "";
+    count_shown = -1;
+    changed = 1;
+}
+
+void menu_unclean(int is)
+{
+    unclean = is;
+    if (!is && restoring == 4)                  /* it has been pulled out */
+        offer_leave(0);
 }
 
 static void config_page(void)
@@ -761,6 +830,10 @@ static void choose(void)
             config_change(at);
         return;
     }
+    if (restoring == 4) {
+        offer_leave(at == 0);
+        return;
+    }
     if (restoring == 3) {
         found_leave(at < count - 1);
         return;
@@ -809,7 +882,7 @@ static void choose(void)
         if (at == DO_EXPORT)
             files_start();
         else
-            files_check(0);
+            unclean = 0, files_check(0);
         changed = 1;
         return;
     }
@@ -978,7 +1051,7 @@ static void count_down(void)
     for (int i = 0; i < boot_count - FOOT; i++)
         if (prefs.autostart[0] && prefs_same(boot_list[i], prefs.autostart))
             target = i;
-    if (!on || crash || stopped_counting || !first_page() || target < 0 || backup_running() || files_running() || network_receiving()) {
+    if (!on || crash || stopped_counting || !at_start() || target < 0 || backup_running() || files_running() || network_receiving()) {
         counting = 0;
         count_shown = -1;
         return;
@@ -986,13 +1059,19 @@ static void count_down(void)
     uint64_t hz, now = counter(&hz);
     if (!counting) {
         counting = now;
-        at = target;
-        follow();
+        if (first_page()) {
+            at = target;
+            follow();
+        }
     }
     int left = prefs.delay - (int)((now - counting) / hz);
     if (left <= 0) {
         stopped_counting = 1;
         counting = 0;
+        if (restoring == 4)
+            offer_leave(0);
+        at = target;
+        follow();
         take(target);
         return;
     }
@@ -1055,7 +1134,7 @@ static void tray_step(void)
     if (now - last_step < hz / 40)
         return;
     last_step = now;
-    int chosen = first_page() ? at : configuring ? boot_count - 2 : boot_count - 1;
+    int chosen = chosen_disk();
     for (int i = 0; i < boot_count; i++) {
         int want = i >= chosen ? TRAY_LIFT : 0, by = (want - lift[i]) * 2 / 5;
         if (!by)
@@ -1089,6 +1168,9 @@ void menu_tick(void)
     }
     if (!restoring && setup && !configuring && files_found() && !files_running())
         found_page();
+    if (unclean && on && !crash && looked && first_page() && !flying && !inserted && !backup_running() && !files_running() &&
+        !network_receiving())
+        offer_page();
     if (!holding)
         return;
     uint64_t hz, held_for = counter(&hz) - holding;
@@ -1222,6 +1304,8 @@ static void key_down(uint8_t k, int shift)
     }
     if (k == 0x29 && asking_install)                /* Esc */
         install_leave();
+    else if (k == 0x29 && restoring == 4)
+        offer_leave(0);
     else if (k == 0x29 && restoring == 3)
         found_leave(0);
     else if (k == 0x29 && restoring)
@@ -1720,7 +1804,7 @@ void menu_draw(void)
     scene_draw();
     struct tray_item item[ITEMS_MOST];
     int items_in = tray_fill(item);
-    int chosen = first_page() ? at : configuring ? boot_count - 2 : boot_count - 1;
+    int chosen = chosen_disk();
     uint64_t hz, now = counter(&hz);
     int ms = flying ? (int)((now - flying) * 1000 / hz) : 0;
     int gone = flying || (inserted && first_page()) ? chosen : -1;
@@ -1730,7 +1814,7 @@ void menu_draw(void)
         tray_flight(&item[chosen], ms);
     scene_line("TRAPDOOR", 14, 4, 0, 1);
     if (restoring)
-        scene_line(restoring == 3 ? "check stick" : !asking_install ? "restore a backup" : install_removing() ? "remove trapdoor" :
+        scene_line(restoring >= 3 ? "check stick" : !asking_install ? "restore a backup" : install_removing() ? "remove trapdoor" :
                    "install trapdoor", 46, 1, FAINT, 0);
     if (install_running()) {
         int r = install_running();
@@ -1818,6 +1902,11 @@ void menu_draw(void)
     }
     if (restoring == 3)
         draw_found();
+    if (restoring == 4) {
+        scene_line("the stick was not ejected", 66, 2, TEXT, 0);
+        scene_line("nothing can be saved on it", 94, 2, PICKED, 0);
+        scene_line("until it has been checked", 112, 2, PICKED, 0);
+    }
     for (int i = 0; i < count; i++) {
         if (row_y(i) < 0)
             continue;
@@ -1831,6 +1920,7 @@ void menu_draw(void)
     if (listing() && count - 1 > LIST_SHOWN)
         draw_more(top(), LIST_SHOWN, list_scroll > 0, list_scroll < count - 1 - LIST_SHOWN);
     const char *note = *answer ? answer :
+                       restoring == 4 ? "the check changes nothing" :
                        picking ? (picks || wifi_looking() ? "" : "no networks heard") :
                        timing ? (at == TIME_ZONE ? "left and right change it" : network_time_note()) :
                        addressing ? network_part_note() :
@@ -1840,7 +1930,7 @@ void menu_draw(void)
                        setup && *files_status() ? files_status() :
                        setup && *backup_status() ? backup_status() : status;
     if (restoring != 3)
-        note_line(note, picking ? 213 : setup && !restoring ? JOBS_NOTE : 220, note != status ? PICKED : FAINT);
+        note_line(note, picking || restoring == 4 ? 213 : setup && !restoring ? JOBS_NOTE : 220, note != status ? PICKED : FAINT);
     if (holding) {                                              /* how long still to hold */
         uint64_t hz, held_for = counter(&hz) - holding;
         int width = (int)((uint64_t)WIDE * held_for / (HOLD_SECONDS * hz));

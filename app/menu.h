@@ -35,6 +35,8 @@ void menu_return(void);
 int menu_launch(void);
 const struct prefs *menu_prefs_to_save(void);        /* once after a change, else NULL */
 void menu_apps(const struct app *apps, int count);      /* the apps on the stick now, 0 for none */
+/* whether the stick that is in was not ejected: the menu offers to check it, once it is on and has nothing else up */
+void menu_unclean(int is);
 void menu_network(void);         /* something the Network page shows has changed */
 void menu_draw(void);
 #endif

@@ -828,6 +828,18 @@ static int begin(const h6_check_io_t *with, h6_check_t *found)
     return 0;
 }
 
+int h6_check_marked(write_raw_t raw)
+{
+    static const h6_check_io_t nothing;
+    static h6_check_t marks;
+    h6_check_io_t with = nothing;
+
+    with.raw = raw;
+    int r = begin(&with, &marks) || look_marks() ? -1 : marks.marked || marks.serious;
+    io = 0;
+    return r;
+}
+
 int h6_check_wanted(const h6_check_t *f)
 {
     return !f->serious && (f->marked || f->lost || f->unmarked || f->trims || f->differ || f->count_wrong);
