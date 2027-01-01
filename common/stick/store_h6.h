@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * What dosdir_h6.c needs of whatever writes the stick. Reading stays with share_h6.c.
  *

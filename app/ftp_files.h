@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef FTP_FILES_H
 #define FTP_FILES_H
 #include <stdint.h>

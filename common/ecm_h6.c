@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * USB CDC-ECM Ethernet. See ecm_h6.h. No controller registers here: all of that is behind struct ecm_h6_usb, so the
  * driver also runs on a PC against a pretend adapter (ecmtest/mock.c).

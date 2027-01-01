@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * The stack around lwIP: the Ethernet interface, DHCP or a static address, names, NTP, random numbers and the poll
  * loop. The sockets are in net_sock.c.

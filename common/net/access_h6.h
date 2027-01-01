@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * trapdoor/config/network.txt, the network settings of trapdoor and BareMetal1200 alike: this file and access_h6.c are
  * the same in both. The password is kept as a salted hash only. What one of them does not use it still keeps when it

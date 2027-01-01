@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * The socket layer over lwIP's raw API. Each TCP socket receives into a ring of its own as large as its window, so
  * an idle or hostile connection never holds packet buffers the others need, and reading is what opens the window

@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * A small FTP server (RFC 959, 2428, 3659): FTP_CLIENTS clients at a time, passive mode only, no TLS. ftp_poll() is called
  * from a loop that has other things to do, so it never waits, and each call does a bounded amount: one command, or one

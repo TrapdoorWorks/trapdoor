@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * Save, delete, rename, copy and create files on a USB stick: FAT32 and exFAT, on a whole stick or in an MBR or GPT partition (the
  * volume is chosen as share_h6.c chooses it). The stick holds the owner's own data, so everything is read and checked

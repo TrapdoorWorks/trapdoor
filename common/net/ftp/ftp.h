@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * A small FTP server: FTP_CLIENTS clients at a time, passive mode only. It touches no socket and no disk itself: the two
  * tables of calls below do that, so it also builds on a PC (ftptest/). See ftp.c

@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * The Wi-Fi settings on the stick, encrypted and authenticated with a key made from the H6's chip ID: SHA-256
  * (FIPS 180-4), HMAC (RFC 2104) and ChaCha20 (RFC 8439), encrypt then MAC. It keeps the passphrase from whoever finds

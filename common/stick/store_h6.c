@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * The writer behind store_h6.h: files and folders on a USB stick, FAT32 and exFAT, on a whole stick or in an MBR or GPT
  * partition (chosen as share_h6.c chooses it). It works as write_h6.c does, and much of it is that file's: the stick

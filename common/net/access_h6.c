@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * trapdoor/config/network.txt (access_h6.h). The password is kept as SHA-256, salted and repeated: hash = SHA256(salt, password),
  * then SHA256(hash, salt, password) again and again. The API and FTP still take the password itself, over plain HTTP

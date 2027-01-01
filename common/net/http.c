@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * The small part of HTTP/1.1 the network API needs: one request per connection, read in whatever pieces it arrives in,
  * the password in X-Password, and the head of the answer.

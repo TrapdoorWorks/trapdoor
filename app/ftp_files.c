@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * The files the FTP server (common/net/ftp/ftp.c) offers: the whole USB stick, read through share_h6.c and
  * written through write_h6.c (files) and store_h6.c (folders); and its sockets, net.h's. From BareMetal1200's

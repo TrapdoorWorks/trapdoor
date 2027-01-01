@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-or-later
  *
  * See png.h. Each line is written as what differs from the line above, and packed with deflate's fixed codes; the only
  * repeats looked for are of the pixel before, which is what flat areas are.
