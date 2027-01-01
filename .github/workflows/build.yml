@@ -19,7 +19,45 @@ defaults:
     shell: bash
 
 jobs:
+  # the PC tool that starts trapdoor over FEL, built from its official source so that owners need nothing else
+  sunxi-fel:
+    name: sunxi-fel for Windows
+    runs-on: windows-latest
+    env:
+      SUNXI_TOOLS: 2549daa189bb3559470a667bddfa6e3afbc428bc
+    steps:
+      - uses: actions/cache@v6
+        id: fel
+        with:
+          path: fel-out
+          key: sunxi-fel-v1-2549daa189bb3559470a667bddfa6e3afbc428bc
+      - uses: msys2/setup-msys2@v2
+        if: steps.fel.outputs.cache-hit != 'true'
+        with:
+          msystem: UCRT64
+          install: git make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libusb mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-dtc mingw-w64-ucrt-x86_64-pkgconf
+      - name: Build sunxi-fel.exe
+        if: steps.fel.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          git clone https://github.com/linux-sunxi/sunxi-tools
+          cd sunxi-tools
+          git checkout "$SUNXI_TOOLS"
+          make sunxi-fel CC=gcc LDFLAGS=-static \
+            LIBUSB_LIBS="$(pkg-config --static --libs libusb-1.0)" ZLIB_LIBS="$(pkg-config --static --libs zlib)" LIBFDT_LIBS=-lfdt
+          # it must run on a PC that has none of this installed
+          if objdump -p sunxi-fel.exe | grep -i -E 'DLL Name: .*(libusb|libfdt|zlib|libwinpthread|libgcc)'; then exit 1; fi
+          mkdir -p ../fel-out
+          cp sunxi-fel.exe ../fel-out/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sunxi-fel
+          path: fel-out/
+          if-no-files-found: error
+          retention-days: 14
+
   build:
+    needs: sunxi-fel
     runs-on: ubuntu-24.04-arm
     container: debian:trixie
     steps:
@@ -40,6 +78,10 @@ jobs:
         run: sh build.sh
       - name: The boot loader
         run: bash boot/build.sh work
+      - uses: actions/download-artifact@v8
+        with:
+          name: sunxi-fel
+          path: work/fel
       - name: Pack
         env:
           VERSION: ${{ inputs.version }}
@@ -47,8 +89,13 @@ jobs:
         run: |
           mkdir -p kit/fel
           cp -r work/boot/out/stick/trapdoor kit/
-          cp work/boot/out/u-boot-fel.bin work/boot/out/loader-fel.bin out/trapdoor.bin pc/start.cmd pc/uEnv.txt kit/fel/
-          cp LICENSE pc/START-HERE.txt kit/
+          cp work/boot/out/u-boot-fel.bin work/boot/out/loader-fel.bin out/trapdoor.bin pc/start.cmd pc/uEnv.txt work/fel/sunxi-fel.exe kit/fel/
+          cp LICENSE pc/START-HERE.txt pc/THIRD-PARTY.txt kit/
+          # Zadig installs the Windows USB driver for FEL mode. Its official release, checked byte for byte
+          mkdir -p kit/fel/Drivers
+          curl -fsSL -o kit/fel/Drivers/zadig-2.9.exe https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe
+          echo "4ecaa95df3da3621486a043aef8b3050b8bafe7c901402871e816229ef82039b  kit/fel/Drivers/zadig-2.9.exe" | sha256sum -c
+          cp pc/zadig.png kit/fel/Drivers/
           # Realtek's firmware for the two Wi-Fi chips, unchanged, with its licence: from one commit of linux-firmware
           mkdir -p kit/trapdoor/firmware
           url=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain

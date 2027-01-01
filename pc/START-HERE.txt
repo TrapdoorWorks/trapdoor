@@ -12,10 +12,7 @@ WHAT IS IN THIS DOWNLOAD
   trapdoor\        goes on the USB stick
   fel\             stays on the PC: starts trapdoor over a USB cable
 
-Two programs are needed on the PC that are NOT in this download. Get trapdoor-1.3.0-pc.zip from
-https://github.com/TrapdoorWorks/trapdoor-linux/releases/tag/v1.3.0 and take from its "windows" folder:
-  sunxi-fel.exe              copy it into the fel\ folder here
-  Drivers\zadig-2.9.exe      the USB driver installer, used once
+  THIRD-PARTY.txt  programs in it that other people made, and their licences
 
 
 YOU NEED
@@ -45,8 +42,8 @@ YOU NEED
   FEL is a mode built into the machine's processor, in which it waits for a PC to send it a program. Starting this way
   writes nothing to the machine, and it works whatever is on the machine.
 
-  Once on the PC: with the machine in FEL mode (below), run zadig-2.9.exe, pick the device with USB ID 1F3A EFE8 and
-  install WinUSB.
+  Once on the PC: with the machine in FEL mode (below), run fel\Drivers\zadig-2.9.exe, pick the device with USB ID
+  1F3A EFE8 and install WinUSB; zadig.png beside it shows what to check.
 
   Each time:
   1. Connect the TV. Put the stick in the machine. Leave any serial adapter off.

@@ -58,7 +58,8 @@ tags `v<version>`, publishes the zip and records the number in `VERSION`.
 
 The owner's guide is [pc/START-HERE.txt](pc/START-HERE.txt); the build packs it with the files.
 
-A start folder for Windows is `pc/start.cmd` and `pc/uEnv.txt` with `trapdoor.bin`, `u-boot-fel.bin` and `sunxi-fel.exe`.
+A start folder for Windows is `pc/start.cmd` and `pc/uEnv.txt` with `trapdoor.bin`, `u-boot-fel.bin` and `sunxi-fel.exe`. The build
+packs it as `fel`, with a `sunxi-fel.exe` it makes from source.
 
 ## Debugging
 
