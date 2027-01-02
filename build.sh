@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build trapdoor's program.   usage: ./build.sh [output folder] [extra gcc flags]
 # PROGRAM_EXTRA: more flags and files for the program alone (test/network.sh).
+# APP_VERSION: what it says its version is. Without it, the last release's with "+local".
 # Needs aarch64-linux-gnu-gcc. The boot loader is built by boot/build.sh.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -18,7 +19,8 @@ aarch64-linux-gnu-objcopy -O binary --only-section=.text "$out/stub.o" "$out/stu
 # which sources this is made from: the API says it, so that a program on a PC knows what is running
 build_id=$(cd "$here" && find app common stock-fel build.sh -type f | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-12)
 echo "$build_id" > "$out/build-id.txt"
-aarch64-linux-gnu-gcc -DBUILD_ID="\"$build_id\"" -mgeneral-regs-only -mstrict-align -DNAND_WRITE -ffreestanding -U_FORTIFY_SOURCE -fno-pic -fno-stack-protector -fno-omit-frame-pointer -fno-optimize-sibling-calls -mno-outline-atomics -g -nostdlib -static \
+version=${APP_VERSION:-$(tr -d '\r\n' < "$here/VERSION")+local}
+aarch64-linux-gnu-gcc -DBUILD_ID="\"$build_id\"" -DAPP_VERSION="\"$version\"" -mgeneral-regs-only -mstrict-align -DNAND_WRITE -ffreestanding -U_FORTIFY_SOURCE -fno-pic -fno-stack-protector -fno-omit-frame-pointer -fno-optimize-sibling-calls -mno-outline-atomics -g -nostdlib -static \
     -O2 -Wall -Wextra -I"$here/app" -I"$common" -I"$common/nand" -I"$common/stick" -I"$net" -I"$net/lwip/src/include" -I"$wifi" \
     -Wa,-I"$here/app" -Wa,-I"$out" -Wl,-T,"$here/app/link.ld" -Wl,--build-id=none "$@" \
     "$here"/app/*.S "$here"/app/*.c "$common"/*.c "$common"/nand/*.c "$common"/stick/*.c \

@@ -136,7 +136,7 @@ async function look() {
   }
   up = i.uptime_ms;
   away = 0;
-  $("state").textContent = i.address + ", version " + i.build + (i.receiving ? ", a file is arriving" : i.busy ? ", working" : "");
+  $("state").textContent = i.address + ", version " + i.version + " (" + i.build + ")" + (i.receiving ? ", a file is arriving" : i.busy ? ", working" : "");
   for (const b of document.querySelectorAll("[data-key]")) b.disabled = !i.menu && b.dataset.key !== "power";
   $("restart").disabled = false;
   wireless = i.wireless;

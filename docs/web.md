@@ -1,7 +1,8 @@
 # One web page and API for trapdoor and its apps
 
 Written 2027-01-02. **A design. Built, and working on the A1200: the pages changing by
-themselves, and step 1**, the apps on trapdoor's page. It covers trapdoor, BareMetal1200 and baremetal64.
+themselves, and step 1**, the apps on trapdoor's page. Step 2, the common calls, works there in trapdoor and
+BareMetal1200; baremetal64 lacks only `can`. It covers trapdoor, BareMetal1200 and baremetal64.
 
 ## Aim
 
@@ -18,11 +19,11 @@ calls. From trapdoor an app can be started by name, and from an app the way back
 
 What the programs share is source code. The rest of this note is a proposal.
 
-## As it is today
+## As it was before step 2
 
 | | trapdoor | BareMetal1200 | baremetal64 |
 |---|---|---|---|
-| Page | picture, keys, restart, log | configurations, disks, settings and more | none |
+| Page | picture, keys, restart, log | configurations, disks, settings and more | its own, since 2027-01-02 |
 | `GET /v1/info` names itself in | `program` | `product` | `program` |
 | `GET /v1/screen` | PNG | BMP | PNG |
 | Keys | `PUT /v1/keys/...` | none | `PUT /v1/keys/...`, `PUT /v1/type` |
@@ -60,13 +61,15 @@ calls would do the same thing. In an app the page's button says "Exit to trapdoo
 | Program | Changes |
 |---|---|
 | trapdoor | `version` and `can` in `info`; the app calls below |
-| baremetal64 | `can` in `info`; a page |
+| baremetal64 | `can` in `info`: `["screen", "log", "keys", "restart"]` |
 | BareMetal1200 | `program`, `build`, `address`, `uptime_ms`, `log_end` and `can` in `info`; `/v1/log` and `/v1/restart` |
 
 - **Old calls stay**: `product` in `info`, `/v1/machine:reboot`, `/v1/machine:linux`, `/v1/debug/log`. The MCP server and
   the deploy script use them.
-- BareMetal1200's log needs `developer=on` today. `/v1/log` would answer without it, as in the other two, since the
-  password is asked for either way. Reading memory keeps needing it.
+- BareMetal1200's log needs `developer=on`, and so does its `/v1/log`: without it `can` has no `log`. It could answer without,
+  as in the other two, since the password is asked for either way. Not decided.
+- `version` is the release's number, with `+` and the commit for a build in between, or `+local`. `APP_VERSION` gives it to
+  `build.sh`. BareMetal1200 said 0.1.0 until then, on its screen too.
 - BareMetal1200 has no keys at first. Pressing Amiga keys from the network is a feature of its own.
 
 ## Starting an app from trapdoor
@@ -176,5 +179,5 @@ Each step can be released by itself. The page has to get along with an older pro
 
 ## Open
 
-- Is BareMetal1200's log to be readable without `developer=on`, as proposed above?
+- Is BareMetal1200's log to be readable without `developer=on`?
 - Are Amiga keys from the network wanted?

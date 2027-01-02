@@ -53,7 +53,7 @@ page by itself.
 
 | Call | Answer |
 |---|---|
-| `GET /v1/info` | JSON: the build (as `build.sh` leaves in `build-id.txt`), time since power-on, whether the menu is on, the stick. `starting` names what is about to take trapdoor's place: with a page open, a start waits up to 2 seconds so that it can be told |
+| `GET /v1/info` | JSON: `program`, `version`, `can` (the calls [every program answers alike](web.md)), the build (as `build.sh` leaves in `build-id.txt`), time since power-on, whether the menu is on, the stick. `starting` names what is about to take trapdoor's place: with a page open, a start waits up to 2 seconds so that it can be told |
 | `GET /v1/log?from=N` | what the program has printed, the last 64 KB. `X-Log-End` is the N for what comes after |
 | `GET /v1/screen` | the picture on the screen, as a PNG, without the mouse pointer |
 | `PUT /v1/keys/down,down,enter` | presses keys one after another: `up down left right enter esc space tab backspace minus dot`, letters, digits, `shift-a`, and `power` for the power button |

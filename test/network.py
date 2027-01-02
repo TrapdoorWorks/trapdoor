@@ -663,6 +663,9 @@ def api():
     info = json.loads(body)
     check(code == 200 and info['build'] == open(W + '/build-id.txt').read().strip(), 'the build that runs, with the key', body)
     check(info['menu'] is False and info['stick_mb'] == 64 and info['address'] == '10.0.2.15', 'and its state', body)
+    version = open(HERE + '/../VERSION').read().strip()
+    check(info['program'] == 'trapdoor' and info['version'].startswith(version) and
+          info['can'] == ['screen', 'log', 'keys', 'restart', 'apps'], 'who it is, and what it can', body)
     check(call('GET', '/v1/nothing')[0] == 404, 'no such call')
 
     code, log, h = call('GET', '/v1/log')

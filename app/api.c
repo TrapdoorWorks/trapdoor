@@ -146,7 +146,7 @@ static void call_info(void)
     uint32_t times;
 
     apps_found(&count, &times);
-    char *p = put(text, "{\"program\":\"trapdoor\",\"build\":\"" BUILD_ID "\",\"address\":\"");
+    char *p = put(text, "{\"program\":\"trapdoor\",\"version\":\"" APP_VERSION "\",\"build\":\"" BUILD_ID "\",\"address\":\"");
 
     p = put(put(p, network_address()), "\"");
     p = member(p, "uptime_ms", now);
@@ -163,6 +163,7 @@ static void call_info(void)
         p = put(put(put(p, ",\"starting\":\""), starting), "\"");
         told = told ? told : 1;
     }
+    p = put(p, ",\"can\":[\"screen\",\"log\",\"keys\",\"restart\",\"apps\"]");       /* docs/web.md */
     info_asked = 1;
     info_at = now;
     p = put(p, ",\"errors\":[]}\n");

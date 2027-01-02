@@ -75,7 +75,13 @@ jobs:
           sh test/wifi.sh
           ROUNDS=12 NOISE=60 sh test/check.sh
       - name: The program
-        run: sh build.sh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          # for the next step too, which builds the one that goes on the stick
+          export APP_VERSION=${VERSION:-$(cat VERSION)+${GITHUB_SHA::7}}
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          sh build.sh
       - name: The boot loader
         run: bash boot/build.sh work
       - uses: actions/download-artifact@v8
