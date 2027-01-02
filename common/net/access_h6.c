@@ -369,7 +369,7 @@ static char *put_address(char *out, const char *name, uint32_t address)
 
 uint32_t h6_access_write(const h6_access_t *a, char *out)
 {
-    char *p = put(out, "# The network settings of trapdoor and bare metal. Set the password in either.\n");
+    char *p = put(out, "# The network settings of trapdoor and bare metal. Set the password in trapdoor.\n");
 
     p = put(p, a->ftp ? "ftp=on\n" : "ftp=off\n");
     p = put(p, a->api ? "api=on\n" : "api=off\n");

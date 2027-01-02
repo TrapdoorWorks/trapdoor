@@ -614,7 +614,7 @@ static void command(ftp_client_t *f, char *line)
         if (!f->tried) {
             say(f, 503, "USER first");
         } else if (!f->server->password.rounds && !f->server->password.key_rounds) {
-            say(f, 530, "No password set: set one on the Machine tab");
+            say(f, 530, "No password set: set one in trapdoor's settings");
         } else if (password_right(f, arg)) {
             f->logged = 1;
             f->server->fails = 0;

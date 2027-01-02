@@ -1,8 +1,8 @@
 # One web page and API for trapdoor and its apps
 
-Written 2027-01-02. **Steps 1 to 3 are built and work on the A1200**: the apps on trapdoor's page, the
-common calls, and all three pages changing by themselves. Step 4, the password, is still a design.
-It covers trapdoor, BareMetal1200 and baremetal64.
+Written 2027-01-02. **Built, and all four steps work on the A1200**: the apps on trapdoor's page, the
+common calls, all three pages changing by themselves, and the password set only in trapdoor. It covers trapdoor,
+BareMetal1200 and baremetal64.
 
 ## Aim
 
@@ -119,19 +119,19 @@ and that it will reload when trapdoor is available again. Another program withou
 
 ## The password
 
-All three already check the same salted hash, in `trapdoor/config/network.txt`. Only BareMetal1200 can set it as well.
+All three check the same salted hash, in `trapdoor/config/network.txt`. BareMetal1200 could set it as well, until step 4.
 
 - **trapdoor**: no change. Settings, Network.
 - **baremetal64**: no change. It only reads the file.
-- **BareMetal1200**: take out "Set password" on the Machine tab, the Password field on the web page and
-  `PUT /v1/settings/password`. The Machine tab says "Password: set in trapdoor", or "not set: set it in trapdoor".
-- The first line written to `network.txt` says "Set the password in either": that changes too.
+- **BareMetal1200**: no "Set password" on the Machine tab and no Password field on the web page. Both say that it is set in
+  trapdoor, and so does the answer to `PUT /v1/settings/password`, a 400.
+- The first line written to `network.txt` says "Set the password in trapdoor."
 
 An app reads the file when it starts, so a new password counts from the next start. It can then no longer be changed over
 the network. `password=` typed into the file on a PC still works, and so does `key-hash=`.
 
 The API and FTP switches stay in BareMetal1200. They are lines in the same file, so they count for all three, and the
-screen is to say so.
+screen says so.
 
 ### Staying signed in
 
