@@ -21,6 +21,11 @@ and ignored.
 
 The network has a file of its own beside it: [network.md](network.md).
 
+At the start trapdoor looks through the NAND for THE A1200, about 5 seconds. The apps do not wait for that: they are
+listed, and one can start, by itself too, as soon as the stick has been read. THE A1200 comes in above them when it is
+found, and the highlight stays on its app, unless THE A1200 was started last and `remember` is on. Backup, Restore and
+Install wait until the NAND has been looked through. `test/early.sh` tries this.
+
 ## Starting when power comes back
 
 Asked for by the user. With `poweron=yes`, applying power acts as a press of the power button: the screen comes up and

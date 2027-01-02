@@ -29,11 +29,16 @@
 extern const uint8_t stock_stub[], stock_stub_end[];
 void machine_as_found(void);        /* main.c */
 
-static int start_wanted, checking;
+static int start_wanted, checking, leaving;
 
 void stock_request(void)
 {
     start_wanted = 1;
+}
+
+void stock_leave(void)
+{
+    leaving = 1;
 }
 
 int stock_checking(void)
@@ -41,27 +46,27 @@ int stock_checking(void)
     return checking;
 }
 
-/* while the menu waits on the check: the keyboard, the button and the screen, between pages */
-static void breathe(void)
+/* while the menu waits on the check: the keyboard, the button and the screen, between pages. Not 0: no more reading */
+static int breathe(void)
 {
     static uint64_t last;
     uint64_t now, hz;
 
     if (!checking)
-        return;
+        return 0;
     __asm__ volatile("mrs %0, CNTPCT_EL0; mrs %1, CNTFRQ_EL0" : "=r"(now), "=r"(hz));
     if (now - last >= hz / 100) {
         last = now;
         app_pump();
     }
+    return leaving;
 }
 
 static int read_page(uint32_t row, uint8_t *data)
 {
     static uint8_t raw[NAND_PAGE] __attribute__((aligned(8))), plain[NAND_PAGE] __attribute__((aligned(8)));
 
-    breathe();
-    if (nand_read(row, raw))
+    if (breathe() || nand_read(row, raw))
         return -1;
     /* boot0's pages carry no parity: the decode "fails" and leaves them descrambled, and boot0's own sum judges them */
     int n = thea_page_decode176(raw, row % NAND_PPB, plain);
@@ -72,8 +77,7 @@ static int read_page(uint32_t row, uint8_t *data)
 static int read_raw(void *ctx, uint32_t row, uint8_t *raw)
 {
     (void)ctx;
-    breathe();
-    return nand_read(row, raw);
+    return breathe() ? -1 : nand_read(row, raw);
 }
 
 static void fail(const char *why)
@@ -173,6 +177,14 @@ int stock_available(void)
     checking = 1;
     const char *why = look(&s);
     checking = 0;
+    if (leaving)
+        return 0;
+#ifdef QEMU
+    if (*(volatile uint32_t *)0x51ff000cUL) {   /* test/early.sh: found, whatever is there */
+        memset(&s, 0, sizeof s);
+        why = 0;
+    }
+#endif
     if (why)
         kprintf("stock: not offered: %s\n", why);
     else

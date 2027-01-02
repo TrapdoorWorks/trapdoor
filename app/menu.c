@@ -947,12 +947,19 @@ static void boot_fill(void)
     changed = 1;
 }
 
+/* It comes after the apps, above them. With the menu up the highlight stays on its disk, or a press meant for an app
+ * could start stock; only what was started last, if that is to be first, takes it */
 void menu_stock_found(void)
 {
+    int keep = moved, last = prefs.remember && !counting && prefs_same("The A1200", prefs.last);
+
+    if (on && looked && apps && !last)
+        moved = 1;
     int foot = first_page() && moved && at >= count - feet ? count - at : 0;   /* 2 Settings, 1 Tools */
 
     have_stock = 1;
     boot_fill();
+    moved = keep;
     if (foot)
         at = count - foot;
 }

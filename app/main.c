@@ -404,7 +404,7 @@ static void serve(void)
 #endif
     if (!crashed)
         network_step();                         /* a crash may have left the network half way through something */
-    if (!checking && !crashed && network_files_changed())
+    if (!crashed && network_files_changed())
         apps_step(1);                           /* before menu_tick(), which may choose from the list */
     menu_tick();
     if (!checking) {
@@ -412,10 +412,10 @@ static void serve(void)
         restore_step();
         install_step();                         /* after backup_step(), which lists the backups for it */
         files_step();                           /* while it copies, this comes round again through app_pump() */
-        if (!network_receiving())
-            apps_step(0);
-        prefs_step();                           /* before stock_step(), which takes the stick away */
     }
+    if (!network_receiving())
+        apps_step(0);                           /* the stick only: the apps need not wait for the NAND */
+    prefs_step();                               /* before stock_step(), which takes the stick away */
     static int shown_percent;
     int moved = install_running() && install_percent() != shown_percent;
     shown_percent = install_percent();
@@ -430,13 +430,22 @@ static void serve(void)
         stock_step();                           /* last: the screen says what it is about to do */
 }
 
+static int launch(void);
+static int leaving;                             /* an app starts, chosen while stock was looked for */
+
 void app_pump(void)
 {
+    if (leaving)
+        return;
     usb_h6_poll();
     usb_h6_service_ports();
     usb_h6_service_hubs();
     usb_h6_queue_idle();
     serve();
+    if (stock_checking() && launch()) {
+        leaving = 1;
+        stock_leave();                          /* back to main(), which goes back to the boot loader */
+    }
 }
 
 /* an app was chosen: say what to load, leave the machine as it was found and return to the boot loader (main()
@@ -527,25 +536,28 @@ static uintptr_t controller(void)
 
 /* 1.8 GHz, as stock 1.0.5 and the bare metal app run it (the boot loader leaves 888 MHz). The CPU sits on the
  * crystal while its PLL is changed. */
+#define PLL_LOCK_ON     (1u << 29)      /* without it bit 28 never comes, and it is off as found */
 static uint32_t pll_found;              /* as the boot loader left it */
 
 static void cpu_clock(uint32_t want)
 {
-    uint32_t axi = rd32le(CPUX_AXI), pll = rd32le(PLL_CPUX);
+    uint32_t axi = rd32le(CPUX_AXI);
     uint64_t hz, start, now;
+    int locked;
 
     wr32le(CPUX_AXI, axi & ~(3u << 24));
-    wr32le(PLL_CPUX, want);
+    wr32le(PLL_CPUX, want | PLL_LOCK_ON);
     __asm__ volatile("mrs %0, CNTFRQ_EL0; mrs %1, CNTPCT_EL0" : "=r"(hz), "=r"(start));
     do
         __asm__ volatile("mrs %0, CNTPCT_EL0" : "=r"(now));
     while (now - start < hz / 1000 || (!(rd32le(PLL_CPUX) & (1u << 28)) && now - start < hz / 10));
-    if (!(rd32le(PLL_CPUX) & (1u << 28)))
-        wr32le(PLL_CPUX, pll);          /* no lock: as it was */
+    locked = (rd32le(PLL_CPUX) >> 28) & 1;
+    if (!locked || want == pll_found)
+        wr32le(PLL_CPUX, pll_found);    /* to the bit as it was; no lock: that speed again, with time to settle */
     __asm__ volatile("mrs %0, CNTPCT_EL0" : "=r"(start));
     do
         __asm__ volatile("mrs %0, CNTPCT_EL0" : "=r"(now));
-    while (now - start < hz / 1000);
+    while (now - start < (locked ? hz / 1000 : hz / 10));
     wr32le(CPUX_AXI, axi);
 }
 
@@ -553,6 +565,7 @@ static void cpu_fast(void)
 {
     pll_found = rd32le(PLL_CPUX);
     cpu_clock((pll_found & ~(0xffu << 8)) | (74u << 8));
+    kprintf("CPU clock: register %x, was %x\n", rd32le(PLL_CPUX), pll_found);
 }
 
 /* for handing the machine over: the CPU's speed and the lights as a start expects them */
@@ -645,6 +658,8 @@ int main(void)
     kprintf("standby: waiting for power button, %d ms after the processor started\n> ", since_start());
     if (stock_available())                      /* the button and the menu work meanwhile */
         menu_stock_found();
+    if (leaving)
+        return 0;
     kprintf("THE A1200 looked for, %d ms after the processor started\n> ", since_start());
     for (;;) {
         usb_h6_poll();

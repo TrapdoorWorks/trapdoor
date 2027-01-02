@@ -57,6 +57,9 @@ static int read_id(uint8_t id[8])
 /* the test sets these: how many blocks the chip has (8 unless said), and one block, plus 1, whose programs go wrong */
 #define FAKE_BLOCKS (*(volatile uint32_t *)0x51ff0000UL)
 #define FAKE_FAILS  (*(volatile uint32_t *)0x51ff0004UL)
+/* and how long a page past those takes to read, as a blank one, in microseconds (0: there is none): a whole chip to look
+ * through, for test/early.sh */
+#define FAKE_SLOW   (*(volatile uint32_t *)0x51ff0008UL)
 static uint32_t fake_blocks(void) { return FAKE_BLOCKS ? FAKE_BLOCKS : 8; }
 #if defined(NAND_WRITE) || defined(NAND_SCRATCH)
 static uint8_t *fake_page(uint32_t row) { return (uint8_t *)(FAKE_CHIP + (uintptr_t)row * THEA_RAW176); }
@@ -81,6 +84,15 @@ int nand_program(uint32_t row, const uint8_t *raw)
 #endif
 static int read_page(uint32_t row, uint8_t *out)
 {
+    if (row >= fake_blocks() * PPB && FAKE_SLOW) {
+        uint64_t start, now, hz;
+        __asm__ volatile("mrs %0, CNTPCT_EL0; mrs %1, CNTFRQ_EL0" : "=r"(start), "=r"(hz));
+        do
+            __asm__ volatile("mrs %0, CNTPCT_EL0" : "=r"(now));
+        while ((now - start) * 1000000 / hz < FAKE_SLOW);
+        memset(out, 0xff, THEA_RAW176);
+        return 0;
+    }
     if (row >= fake_blocks() * PPB)
         return -1;
     memcpy(out, (const void *)(FAKE_CHIP + (uintptr_t)row * THEA_RAW176), THEA_RAW176);

@@ -37,10 +37,9 @@ starts stock, and Install puts trapdoor back.
 ## State
 
 Proven: Backup, Restore, Export and starting stock from the menu over FEL; Install; from power-on with no stick, stock to
-its login, and stock's restart back into the loader.
+its login, and stock's restart back into the loader; Remove; Linux started from the stick as an app.
 
 Not proven:
-- Remove has only run in QEMU.
 - Starting from power-on with the stick in has no serial log yet.
 - Starting when power comes back (`poweron`, [prefs.md](prefs.md)).
 
@@ -49,7 +48,6 @@ Not proven:
 Open:
 - Shutting stock down stalls when it was started over FEL.
 - More than one stick at a time.
-- Linux from a stick ([apps.md](apps.md)).
 
 ## Sources
 
