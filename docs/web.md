@@ -1,13 +1,13 @@
 # One web page and API for trapdoor and its apps
 
-Written 2027-01-02. **A design. Built, and working on the A1200: the pages changing by
-themselves, and step 1**, the apps on trapdoor's page. Step 2, the common calls, works there in trapdoor and
-BareMetal1200; baremetal64 lacks only `can`. It covers trapdoor, BareMetal1200 and baremetal64.
+Written 2027-01-02. **Steps 1 to 3 are built and work on the A1200**: the apps on trapdoor's page, the
+common calls, and all three pages changing by themselves. Step 4, the password, is still a design.
+It covers trapdoor, BareMetal1200 and baremetal64.
 
 ## Aim
 
-The A1200 looks like one machine in the browser, whichever program is running: the same address, password, page and basic
-calls. From trapdoor an app can be started by name, and from an app the way back to trapdoor is one button.
+The A1200 is one machine in the browser, whichever program is running: the same address, password and basic calls, and a
+page that changes by itself. From trapdoor an app can be started by name, and from an app the way back to trapdoor is one button.
 
 ## Decided by the user
 
@@ -93,28 +93,29 @@ calls would do the same thing. In an app the page's button says "Exit to trapdoo
 
 ## The page
 
-One shell, and panels for each program:
+**Decided by the user, 2027-01-02: no shared look, only a smooth change from one program to the next.** Each page stays its
+program's own, with its own look, and is one file inside the program, never read from the stick while an app is using it.
+There is no shared file either: what a page needs for the change is a few lines, and trapdoor and BareMetal1200 have them.
 
-| Part | Has | Where |
-|---|---|---|
-| shell | sign-in, which program is running, picture, keys, log, restart, waiting and reconnecting | trapdoor, with copies in the other two |
-| panels | trapdoor: the apps. BareMetal1200: configurations, floppies, drives, settings. baremetal64: reset, pause, typing | each program's own repository |
+Every page has to:
 
-The build joins the two into one file inside the program. The page is therefore never read from the stick while an app is
-using it, and always fits the program that serves it. The price: a change to the shell means building all three.
+- notice that another program answers, and load that one's page
+- keep the password in the tab over the change, also after "Exit to trapdoor"
+- say what it waits for while nothing answers, and go on by itself
+
+All three do, baremetal64 since its commit d5d04b4 (2027-01-02). It asks for `info` every 3 seconds and shows a small live
+picture, with a switch. Measured on the A1200 at the BASIC prompt at 1 MHz: load 63% with and without the picture, the worst
+64% instead of 63%, nothing late and no gap in the sound. From baremetal64 to trapdoor took 35 seconds, back again 25.
 
 **Changing programs.** After a restart or a start the page asks for `info` twice a second until something answers. If
 `program` or `build` is not what it was, it loads itself again and so gets the new program's page. The password is in the
 tab's `sessionStorage`, which belongs to the address, so it is not asked for again as long as the address in the browser
 stays the same.
 
-Built in the two pages there are: trapdoor's looks every second, BareMetal1200's every 5 seconds and not while its tab is hidden.
+trapdoor's page looks every second, BareMetal1200's every 5 seconds and not while its tab is hidden.
 While nothing answers, both ask twice a second and give up on a question after 2 seconds, as there is no app to disturb then.
 Before trapdoor starts something it says so in `info` (`starting`), and the page shows it. THE A1200 has no page: the page says so,
-and that it will reload when trapdoor is available again. Another program without a page is named instead, as baremetal64 is today, and the page waits for the next one.
-
-**From one app to another.** The page remembers the list of apps from trapdoor. Choosing another one in an app restarts the
-machine, waits for trapdoor and starts it there. It asks first, as what is running is lost.
+and that it will reload when trapdoor is available again. Another program without a page is named instead, and the page waits for the next one.
 
 ## The password
 
@@ -140,8 +141,8 @@ browser started again, does. The address has to stay the same: `a1200.local` and
 ## Speed
 
 - With no browser connected there is nothing new to do each turn beyond the listener that is there today.
-- The page asks for the picture by itself only in trapdoor. In an app there is a button for it.
-- The page asks an app for `info` every 5 seconds, and for the log only while the log is open. It asks nothing while its tab is
+- The page asks for the picture by itself in trapdoor and baremetal64, where it was measured. In BareMetal1200 there is a button.
+- The page asks an app for `info` every 3 to 5 seconds, and for the log only while the log is open. It asks nothing while its tab is
   hidden.
 - One call at a time, and long answers leave in pieces between the program's other work, as now.
 - Measure on the A1200 with no browser, with the page open, and while a screenshot is taken:
@@ -154,7 +155,7 @@ browser started again, does. The address has to stay the same: `a1200.local` and
 
 baremetal64 contains GPL-3.0-or-later code, so what goes into it has to be GPL-2.0-or-later. `http.c` and the network files
 are that already in trapdoor and baremetal64. So are, since 2027-01-02, the page and API files of trapdoor (`app/api.c`,
-`app/page.html`) and BareMetal1200 (`h6/api/`, `h6/api_h6.c`), so the shell can be made from them. BareMetal1200 as a whole
+`app/page.html`) and BareMetal1200 (`h6/api/`, `h6/api_h6.c`). BareMetal1200 as a whole
 stays GPL-2.0: its chip core and Wi-Fi driver are other people's and GPL-2.0-only.
 
 ## Order of work
@@ -162,9 +163,8 @@ stays GPL-2.0: its chip core and Wi-Fi driver are other people's and GPL-2.0-onl
 1. **trapdoor: `/v1/apps` and starting one**, with the list on its page. Useful by itself, and `tools/a1200.py` gets `apps`
    and `start`.
 2. **The common calls** in all three, tested in QEMU.
-3. **The shell**, from trapdoor's page, and with it **baremetal64's first page**. Measure on the A1200.
+3. **baremetal64's page follows** the running program, as the other two do. Measure on the A1200.
 4. **The password** only in trapdoor.
-5. **BareMetal1200 on the shell.** Last: its page is the largest and works. It stays until the new one does all it does.
 
 Each step can be released by itself. The page has to get along with an older program after a change: one that has no
 `can` is treated as having only `info`.
