@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-or-later
  *
  * See api.h. One request to a connection, and one answered at a time. Browsers open connections they then say nothing on,
  * so one has its turn only when something has come from it. Nothing waits for the network here. Every call needs the
@@ -31,6 +31,9 @@ _Static_assert(PNG_MOST(SCREEN_W, SCREEN_H) <= 0xc00000, "the picture runs into 
 #define LEAVE_MS        2000u           /* for the other end to close */
 #define WAITING         5               /* connections that have not had their turn */
 #define KEY_MS          60u             /* between two keys, so that the menu can follow */
+#define WATCHED_MS      3000u           /* a page that has asked this lately is open */
+#define TELL_MS         2000u           /* the most that a start waits for the page */
+#define TOLD_MS         200u            /* for the answer to be on its way */
 #define KEYS_MOST       200             /* characters of a list of keys */
 
 enum { IDLE, READING, KEYS, SENDING, LEAVING };
@@ -46,6 +49,9 @@ static uint32_t head_length, head_sent, data_length, data_sent;
 static const uint8_t *data;
 static uint8_t log_copy[CONSOLE_LOG];
 static const char *next_key;
+static char starting[64];               /* what is about to take our place, as info says it */
+static uint32_t info_at, begun, told_at;
+static int info_asked, watched, told;   /* told 1: in an answer; 2: and that has gone */
 static int restart;                     /* 1: asked for; 2: and answered */
 
 static struct {
@@ -127,6 +133,12 @@ static void call_info(void)
     p = truth(p, "receiving", network_receiving());
     p = member(p, "picture", screen_count());
     p = member(p, "log_end", console_log_end());
+    if (starting[0]) {
+        p = put(put(put(p, ",\"starting\":\""), starting), "\"");
+        told = told ? told : 1;
+    }
+    info_asked = 1;
+    info_at = now;
     p = put(p, ",\"errors\":[]}\n");
     answer(200, "application/json", 0, text, (uint32_t)(p - text));
 }
@@ -263,6 +275,26 @@ static void call_restart(void)
     reply(200, 0);
 }
 
+int api_may_go(const char *name)
+{
+    if (!starting[0]) {
+        int n = 0;
+
+        for (; name[n] && n < (int)sizeof starting - 1; n++)        /* it goes into JSON as it is */
+            starting[n] = name[n] < ' ' || name[n] > '~' || name[n] == '"' || name[n] == '\\' ? '?' : name[n];
+        starting[n] = 0;
+        begun = now;
+        told = 0;
+        watched = password && info_asked && now - info_at < WATCHED_MS;
+    }
+    return !watched || !password || now - begun >= TELL_MS || (told == 2 && now - told_at >= TOLD_MS);
+}
+
+void api_stay(void)
+{
+    starting[0] = 0;
+}
+
 int api_restart_due(void)
 {
     int due = restart == 2;
@@ -313,6 +345,10 @@ static void drop(void)
     state = IDLE;
     if (restart)
         restart = 2;
+    if (told == 1) {
+        told = 2;
+        told_at = now;
+    }
     /* the password that was in it */
     for (unsigned i = 0; i < sizeof http.buf; i++)
         ((volatile char *)http.buf)[i] = 0;

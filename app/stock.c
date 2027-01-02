@@ -5,6 +5,7 @@
  */
 #include <string.h>
 #include "support.h"
+#include "starting.h"
 #include "console.h"
 #include "menu.h"
 #include "nand.h"
@@ -28,11 +29,11 @@
 extern const uint8_t stock_stub[], stock_stub_end[];
 void machine_as_found(void);        /* main.c */
 
-static int wanted, checking;
+static int start_wanted, checking;
 
 void stock_request(void)
 {
-    wanted = 1;
+    start_wanted = 1;
 }
 
 int stock_checking(void)
@@ -79,6 +80,7 @@ static void fail(const char *why)
 {
     kprintf("stock: not started: %s\n", why);
     menu_answer(why);
+    api_stay();
 }
 
 #ifndef QEMU
@@ -182,9 +184,9 @@ void stock_step(void)
 {
     struct stock_items s;
 
-    if (!wanted)
+    if (!start_wanted || !api_may_go("THE A1200"))
         return;
-    wanted = 0;
+    start_wanted = 0;
     const char *why = look(&s);                 /* again: what is on the stick or the chip may have changed */
     if (why) {
         fail(why);

@@ -66,6 +66,8 @@ void fault(void)
 void menu_answer(const char *text) { kprintf("stockboot: %s\n", text); }
 void scene_dive(const char *name) { (void)name; }
 void app_pump(void) {}
+int api_may_go(const char *name) { (void)name; return 1; }       /* no web page to tell here */
+void api_stay(void) {}
 void machine_as_found(void)
 {
 #ifndef QEMU

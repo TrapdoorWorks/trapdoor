@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>trapdoor</title>
@@ -59,11 +60,14 @@ input { font: inherit; padding: 10px; color: var(--text); background: var(--pane
 const $ = id => document.getElementById(id);
 let password = sessionStorage.getItem("password") || "", open = false, picture = -1, logEnd = 0, up = 0;
 let waiting = [], pressing = false, url = "", away = 0, turn = Promise.resolve();
+const BACK = " This page will reload when trapdoor is available again.";
+let leaving = "", since = 0;                              /* what trapdoor said it was starting; when it stopped answering */
+let other = "";                                           /* the program that answers in trapdoor's place */
 
 /* one call at a time, as the A1200 answers one at a time */
 function call(method, path) {
   const next = turn.then(async () => {
-    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), path === "/v1/info" ? 6000 : 20000);
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), path !== "/v1/info" ? 20000 : away ? 2000 : 6000);
     try {
       const r = await fetch(path, { method, headers: { "X-Password": password }, signal: stop.signal, cache: "no-store" });
       const body = await r.blob();
@@ -72,7 +76,7 @@ function call(method, path) {
         close_(why);
         throw new Error(why);
       }
-      return { ok: r.ok, body, end: r.headers.get("X-Log-End") };
+      return { ok: r.ok, status: r.status, body, end: r.headers.get("X-Log-End") };
     } finally {
       clearTimeout(timer);
     }
@@ -96,10 +100,33 @@ function cover(text) {
   $("cover").textContent = text;
 }
 
+/* an app has taken trapdoor's place: change to its page. With none to change to, say so and wait for trapdoor. Its page is
+ * asked for only once, as the app has better things to do */
+async function follow(name) {
+  away = 0;
+  if (other === name) return;
+  const r = await call("GET", "/");
+  if (r.status >= 500) throw new Error("busy");           /* ask again */
+  if (r.ok && r.body.type.startsWith("text/html")) {
+    location.reload();
+    return new Promise(() => {});
+  }
+  other = name;
+  $("state").textContent = name + " is running";
+  for (const b of document.querySelectorAll("[data-key]")) b.disabled = true;
+  cover(name + " is running. It has no web page." + BACK);
+}
+
 async function look() {
   const r = await call("GET", "/v1/info");
   if (!r.ok) throw new Error(await why(r));
   const i = JSON.parse(await r.body.text());
+  if (i.program !== "trapdoor") return follow(i.program || i.product || "Another program");
+  if (other || away > 2) {                                /* trapdoor again, and maybe a newer one */
+    location.reload();
+    return new Promise(() => {});
+  }
+  leaving = i.starting || "";
   if (i.uptime_ms < up || i.log_end < logEnd) {          /* it has started again */
     logEnd = 0;
     picture = -1;
@@ -124,6 +151,7 @@ async function look() {
       cover("");
     }
   } else cover("");
+  if (leaving) cover("Starting " + leaving + "...");
   if (i.log_end !== logEnd) {
     const l = await call("GET", "/v1/log?from=" + logEnd), box = $("log");
     if (l.ok) {
@@ -136,16 +164,26 @@ async function look() {
   }
 }
 
+/* what there is to say while nothing answers. An app takes up to a minute to start */
+function nobody() {
+  if (leaving === "THE A1200") return "THE A1200 is running. It has no web page." + BACK;
+  if (Date.now() - since < 90000) return leaving ? "Starting " + leaving + "..." : "The A1200 does not answer. Trying again...";
+  return (leaving ? leaving + " does not answer." : "Nothing answers. THE A1200, for one, has no web page.") + BACK;
+}
+
 async function watch() {
   while (open) {
     try {
       await look();
     } catch (e) {
       if (!open) return;
-      if (++away > 1) cover("The A1200 does not answer. Trying again...");
+      if (++away === 1) since = Date.now();
+      if (away > 1 || leaving) cover(nobody());
       for (const b of document.querySelectorAll("#keys button")) b.disabled = true;
     }
-    for (let i = 0; i < 10 && open && !pressing; i++) await new Promise(r => setTimeout(r, document.hidden ? 1000 : 100));
+    while (other && document.hidden && open) await new Promise(r => setTimeout(r, 1000));
+    if (away) await new Promise(r => setTimeout(r, Date.now() - since < 120000 ? 500 : 2000));    /* nobody there to disturb: also while the tab is hidden */
+    else for (let i = 0; i < (other ? 50 : 10) && open && !pressing; i++) await new Promise(r => setTimeout(r, document.hidden ? 1000 : 100));
     while (pressing) await new Promise(r => setTimeout(r, 50));
   }
 }

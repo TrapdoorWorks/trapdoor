@@ -48,11 +48,12 @@ For building and trying trapdoor from a PC. Off until it is switched on under Se
 FTP password, or the key, in an `X-Password` header. `tools/a1200.py` makes the calls.
 
 `http://a1200.local/` is a page for a browser (`app/page.html`): the picture, the keys, a restart and the log. It asks for
-the password, and keeps it until the browser's tab is closed.
+the password, and keeps it until the browser's tab is closed. When an app has taken trapdoor's place it changes to the app's
+page by itself.
 
 | Call | Answer |
 |---|---|
-| `GET /v1/info` | JSON: the build (as `build.sh` leaves in `build-id.txt`), time since power-on, whether the menu is on, the stick |
+| `GET /v1/info` | JSON: the build (as `build.sh` leaves in `build-id.txt`), time since power-on, whether the menu is on, the stick. `starting` names what is about to take trapdoor's place: with a page open, a start waits up to 2 seconds so that it can be told |
 | `GET /v1/log?from=N` | what the program has printed, the last 64 KB. `X-Log-End` is the N for what comes after |
 | `GET /v1/screen` | the picture on the screen, as a PNG, without the mouse pointer |
 | `PUT /v1/keys/down,down,enter` | presses keys one after another: `up down left right enter esc space tab backspace minus dot`, letters, digits, `shift-a`, and `power` for the power button |

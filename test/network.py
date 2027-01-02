@@ -653,6 +653,21 @@ def api():
         except OSError:
             pass
         c.close()
+    # THE A1200 is chosen while a page is open: it is told before the start, which fails in QEMU, and then told nothing
+    check('starting' not in json.loads(call('GET', '/v1/info')[1]), 'nothing is starting')
+    at = m.mark()
+    word('start_wanted', 1)
+    check(json.loads(call('GET', '/v1/info')[1]).get('starting') == 'THE A1200', 'a page is told what starts')
+    check(m.wait('stock: ', 10, at), 'and then it starts', m.text[at:])
+    time.sleep(.5)
+    check('starting' not in json.loads(call('GET', '/v1/info')[1]), 'and when it has not, that is over')
+    # with no page open it does not wait
+    time.sleep(3.5)
+    at = m.mark()
+    began = time.time()
+    word('start_wanted', 1)
+    check(m.wait('stock: ', 10, at) and time.time() - began < 1.5, 'no page, no wait', time.time() - began)
+
     at = m.mark()
     check(call('PUT', '/v1/restart')[0] == 200, 'a restart is answered')
     check(m.wait('restarting', 5, at) and m.wait('trapdoor at EL', 10, at) and m.wait('API on', 25, at) and

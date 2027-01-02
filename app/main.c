@@ -13,6 +13,7 @@
 #include "prefs.h"
 #include "share_h6.h"
 #include "write_h6.h"
+#include "starting.h"
 #include "stock.h"
 #include "backup.h"
 #include "install.h"
@@ -433,9 +434,20 @@ void app_pump(void)
  * returns), whose script does the rest (boot/uEnv.txt) */
 static int launch(void)
 {
+    static int next = -1;                       /* chosen, while a web page is told of it */
     int i = menu_launch();
 
-    if (i < 0 || i >= found_count || network_receiving() || backup_running() || restore_running() || files_running())
+    if (i >= 0)
+        next = i;
+    i = next;
+    if (i < 0)
+        return 0;
+    if (i >= found_count || network_receiving() || backup_running() || restore_running() || files_running()) {
+        next = -1;
+        api_stay();
+        return 0;
+    }
+    if (!api_may_go(found[i].name))
         return 0;
     if (menu_changed() && have_screen)
         menu_draw();

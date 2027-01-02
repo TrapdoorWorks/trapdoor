@@ -1,8 +1,9 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef API_H
 #define API_H
 #include <stdint.h>
 #include "access_h6.h"
+#include "starting.h"
 
 /*
  * The web API, for a program on a PC that builds and tries trapdoor (docs/network.md): what is running, what it has
