@@ -22,6 +22,7 @@ const char *network_address(void);      /* "192.168.1.40", or why there is none 
 const char *network_cable(void);        /* the same for each way in */
 const char *network_wifi(void);
 int network_up(void);
+int network_wireless(void);             /* it is Wi-Fi that is in use */
 int network_has_password(void);
 int network_ftp(void);
 int network_set_password(const char *password);        /* 0, or -1: too short or too long */

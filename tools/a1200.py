@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """trapdoor's web API from a PC (docs/network.md).
-usage: a1200.py info | log [FROM] | screen FILE.png | keys down,down,enter | restart
+usage: a1200.py info | log [FROM] | screen FILE.png | keys down,down,enter | restart | apps | start FOLDER
 A1200: the machine's address (a1200.local). KEY: a file with its password or key (~/.a1200_key)"""
-import http.client, os, sys
+import http.client, os, sys, urllib.parse
 
 
 def call(method, path):
@@ -25,6 +25,10 @@ elif a[:1] == ['screen'] and len(a) == 2:
         body = b''
 elif a[:1] == ['keys'] and len(a) == 2:
     status, body = call('PUT', '/v1/keys/' + a[1])
+elif a == ['apps']:
+    status, body = call('GET', '/v1/apps')
+elif a[:1] == ['start'] and len(a) == 2:
+    status, body = call('PUT', '/v1/apps/' + urllib.parse.quote(a[1], safe='') + ':start')
 elif a == ['restart']:
     status, body = call('PUT', '/v1/restart')
 else:

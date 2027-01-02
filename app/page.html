@@ -50,6 +50,7 @@ input { font: inherit; padding: 10px; color: var(--text); background: var(--pane
     <button data-key="power">Power button</button><button id="restart">Restart</button>
   </div>
   <p id="said" role="status"></p>
+  <section id="apps" hidden><h2>Start from the stick</h2><div class="row" id="list"></div></section>
   <p class="hint">Click or tap the picture to use your own keyboard. Install, Remove and Restore have to be confirmed at the A1200.</p>
   <section><h2>Log</h2><pre id="log" tabindex="0"></pre></section>
 </div>
@@ -62,6 +63,7 @@ let password = sessionStorage.getItem("password") || "", open = false, picture =
 let waiting = [], pressing = false, url = "", away = 0, turn = Promise.resolve();
 const BACK = " This page will reload when trapdoor is available again.";
 let leaving = "", since = 0;                              /* what trapdoor said it was starting; when it stopped answering */
+let listed = -1, wireless = false;                        /* the list of apps that is shown, by info's apps_read */
 let other = "";                                           /* the program that answers in trapdoor's place */
 
 /* one call at a time, as the A1200 answers one at a time */
@@ -113,7 +115,7 @@ async function follow(name) {
   }
   other = name;
   $("state").textContent = name + " is running";
-  for (const b of document.querySelectorAll("[data-key]")) b.disabled = true;
+  for (const b of document.querySelectorAll("[data-key], #list button")) b.disabled = true;
   cover(name + " is running. It has no web page." + BACK);
 }
 
@@ -137,6 +139,9 @@ async function look() {
   $("state").textContent = i.address + ", version " + i.build + (i.receiving ? ", a file is arriving" : i.busy ? ", working" : "");
   for (const b of document.querySelectorAll("[data-key]")) b.disabled = !i.menu && b.dataset.key !== "power";
   $("restart").disabled = false;
+  wireless = i.wireless;
+  if (i.apps_read !== listed) await apps();
+  for (const b of document.querySelectorAll("#list button")) b.disabled = i.busy || i.receiving || !!leaving;
   if (!i.screen) cover("There is no picture");
   else if (!i.menu) cover("Waiting for the power button");
   else if (i.picture !== picture) {
@@ -164,6 +169,38 @@ async function look() {
   }
 }
 
+/* a button for each app on the stick */
+async function apps() {
+  const r = await call("GET", "/v1/apps");
+  if (!r.ok) throw new Error(await why(r));
+  const a = JSON.parse(await r.body.text());
+  listed = a.apps_read;
+  $("list").replaceChildren(...a.apps.map(x => {
+    const b = document.createElement("button");
+    b.textContent = x.name;
+    b.onclick = () => start(x);
+    return b;
+  }));
+  $("apps").hidden = !a.apps.length;
+}
+
+async function start(app) {
+  if (pressing) return;
+  if (app.wired && wireless && !confirm(app.name + " has no Wi-Fi, and the A1200 has no network cable in. This page cannot reach it then. Start it?")) return;
+  pressing = true;                                        /* watch() waits for the answer, then looks at once */
+  for (const b of document.querySelectorAll("#list button")) b.disabled = true;
+  try {
+    const r = await call("PUT", "/v1/apps/" + encodeURIComponent(app.folder) + ":start");
+    $("said").textContent = r.ok ? "" : await why(r);
+    if (r.ok) {
+      leaving = app.name;
+      cover("Starting " + app.name + "...");
+    }
+  } catch {}
+  waiting = [];
+  pressing = false;
+}
+
 /* what there is to say while nothing answers. An app takes up to a minute to start */
 function nobody() {
   if (leaving === "THE A1200") return "THE A1200 is running. It has no web page." + BACK;
@@ -179,7 +216,7 @@ async function watch() {
       if (!open) return;
       if (++away === 1) since = Date.now();
       if (away > 1 || leaving) cover(nobody());
-      for (const b of document.querySelectorAll("#keys button")) b.disabled = true;
+      for (const b of document.querySelectorAll("#keys button, #list button")) b.disabled = true;
     }
     while (other && document.hidden && open) await new Promise(r => setTimeout(r, 1000));
     if (away) await new Promise(r => setTimeout(r, Date.now() - since < 120000 ? 500 : 2000));    /* nobody there to disturb: also while the tab is hidden */
@@ -224,7 +261,7 @@ async function enter() {
   $("inside").hidden = false;
   open = true;
   logEnd = up = 0;
-  picture = -1;
+  picture = listed = -1;
   $("log").textContent = "";
   watch();
 }
@@ -245,7 +282,7 @@ $("restart").onclick = async () => {
     $("said").textContent = r.ok ? "" : await why(r);
     if (r.ok) {
       cover("Restarting...");
-      for (const b of document.querySelectorAll("#keys button")) b.disabled = true;
+      for (const b of document.querySelectorAll("#keys button, #list button")) b.disabled = true;
     }
   } catch {}
 };

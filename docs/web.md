@@ -1,7 +1,7 @@
 # One web page and API for trapdoor and its apps
 
-Written 2027-01-02. **A design. Only the pages changing by themselves is built**, and
-works on the A1200. It covers trapdoor, BareMetal1200 and baremetal64.
+Written 2027-01-02. **A design. Built, and working on the A1200: the pages changing by
+themselves, and step 1**, the apps on trapdoor's page. It covers trapdoor, BareMetal1200 and baremetal64.
 
 ## Aim
 
@@ -73,7 +73,7 @@ calls would do the same thing. In an app the page's button says "Exit to trapdoo
 
 | Call | Answer |
 |---|---|
-| `GET /v1/apps` | `{"apps": [{"folder": "baremetal64", "name": "Bare Metal C64"}], "errors": []}`, in the menu's order |
+| `GET /v1/apps` | `{"apps": [{"folder": "baremetal64", "name": "Bare Metal C64", "wired": true}], "apps_read": 1, "errors": []}`, in the menu's order |
 | `PUT /v1/apps/FOLDER:start` | answers, closes the connection, then starts it as the menu does |
 
 - The folder names the app, percent-encoded: it is unique on a stick, and `name` need not be.

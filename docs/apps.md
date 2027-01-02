@@ -19,6 +19,7 @@ to it as the initial ramdisk, and a command line. Both apps there are today have
 - **An app lives in its own folder** (decided by the user). Paths in `app.txt` are from that folder.
 - `dtb` is optional: the app's own device tree. Without it the app gets U-Boot's. Linux needs its own.
 - `initrd` is optional, and bare metal needs none: the Kickstart is the one its loaded configuration names.
+- `network=wired` is optional, for an app without Wi-Fi: trapdoor's web page says so before it starts it over Wi-Fi.
 - `name` and `kernel` are needed. A folder without them, or whose kernel is not there, is not listed.
 - The folder's name means nothing; adding an app is copying a folder.
 - The app is told its folder by a property in the device tree, `/chosen/trapdoor,app-folder`, such as

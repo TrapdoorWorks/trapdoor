@@ -13,7 +13,7 @@
 #include "prefs.h"
 #include "share_h6.h"
 #include "write_h6.h"
-#include "starting.h"
+#include "api.h"
 #include "stock.h"
 #include "backup.h"
 #include "install.h"
@@ -287,6 +287,14 @@ static int stick_write(uint32_t lba, uint32_t count, void *data, int write);
 
 static struct app found[APPS_MOST];
 static int found_count;
+static uint32_t found_times;                /* how often they have been read */
+
+const struct app *apps_found(int *count, uint32_t *times)
+{
+    *count = found_count;
+    *times = found_times;
+    return found;
+}
 
 /* a stick put in or taken out, or its files changed over the network (again): what apps there are now. Not while
  * something else is reading it */
@@ -330,6 +338,7 @@ static void apps_step(int again)
     for (int i = 0; i < n; i++)
         kprintf("app: %s, %s\n", found[i].name, found[i].kernel);
     found_count = n;
+    found_times++;
     menu_apps(found, n);
     if (!again || !have) {                      /* a stick is asked about once, when it is first seen */
         int marked = have && h6_check_marked(stick_write) > 0;
@@ -442,7 +451,8 @@ static int launch(void)
     i = next;
     if (i < 0)
         return 0;
-    if (i >= found_count || network_receiving() || backup_running() || restore_running() || files_running()) {
+    if (i >= found_count || network_receiving() || backup_running() || restore_running() || install_running() ||
+        files_running()) {
         next = -1;
         api_stay();
         return 0;

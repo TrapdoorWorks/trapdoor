@@ -159,6 +159,7 @@ static int count_shown = -1;
 static char count_text[40];
 
 static int launching = -1;          /* the app to start, until main.c takes it */
+static int asked_for = -1;          /* the app the network wants started, until menu_tick() does it */
 static int power_back;              /* power has just come back, and the stick has not been asked yet */
 
 static void password_done(int go);
@@ -773,12 +774,15 @@ void menu_network(void)
     changed = 1;
 }
 
+static int taken_row;               /* where it was: two may have the same name */
+
 /* take the disk of the system at row i out of the box; it starts when it is in the drive */
 static void take(int i)
 {
     uint64_t hz;
 
     memcpy(taken, boot_list[i], strlen(boot_list[i]) + 1);
+    taken_row = i;
     flying = counter(&hz);
     inserted = 0;
     answer = "";
@@ -1152,12 +1156,17 @@ static void tray_step(void)
         if ((now - flying) * 1000 / hz < TRAY_FLIGHT_MS)
             return;
         flying = 0;
-        for (int i = 0; first_page() && i < count - feet; i++)
-            if (!strcmp(boot_list[i], taken)) {
-                inserted = 1;
-                at = i;
-                start_system(i);
-            }
+        if (!first_page())
+            return;
+        int i = taken_row;
+        if (i >= count - feet || strcmp(boot_list[i], taken))       /* the list has changed meanwhile */
+            for (i = 0; i < count - feet && strcmp(boot_list[i], taken); i++)
+                ;
+        if (i < count - feet) {
+            inserted = 1;
+            at = i;
+            start_system(i);
+        }
         return;
     }
     if (!looked) {
@@ -1181,8 +1190,45 @@ static void tray_step(void)
     }
 }
 
+void menu_start(int app)
+{
+    asked_for = app;
+}
+
+int menu_starting(void)
+{
+    return asked_for >= 0 || flying || launching >= 0;
+}
+
+/* what the network asked for. Here and not in menu_start(), so that main.c saves the settings before the start */
+static void start_asked(void)
+{
+    int row = have_stock + asked_for;
+
+    if (asked_for < 0)
+        return;
+    int there = asked_for < apps;
+    asked_for = -1;
+    if (!there || flying || launching >= 0 || crash)
+        return;
+    if (!on)
+        menu_power();
+    touched();
+    if (restoring == 4)
+        offer_leave(0);
+    if (first_page()) {
+        at = row;
+        moved = 1;
+        follow();
+        take(row);
+    } else {
+        start_system(row);
+    }
+}
+
 void menu_tick(void)
 {
+    start_asked();
     count_down();
     tray_step();
     if (restoring == 1 && restore_planned() > 0) {      /* the preview found something: ask */

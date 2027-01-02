@@ -10,6 +10,10 @@ void menu_key(const uint8_t report[8]);
  * for someone at the machine
  */
 int menu_remote_key(uint8_t k, int shift);
+/* from the network: start the app at this place in menu_apps()'s list, as if its disk had been chosen. In standby the
+ * menu comes on for it. It is over, or came to nothing, when menu_starting() is 0 again */
+void menu_start(int app);
+int menu_starting(void);
 void menu_mouse(int buttons, int dx, int dy);
 void menu_pad(int pad, uint16_t state);
 void menu_status(const char *text);

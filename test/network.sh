@@ -16,7 +16,7 @@ for f in usb_h6_adapter usb_h6_wifi_{present,generation,chip,out_pipes,reg,send,
 done
 PROGRAM_EXTRA=$extra sh "$here/build.sh" "$w/air" -DQEMU > "$w/build-air.txt" 2>&1 || { cat "$w/build-air.txt"; exit 1; }
 wait $plain || { cat "$w/build.txt"; exit 1; }
-for part in ${PARTS:-files menu mouse names address clock plugs api wifi-join wifi-router wifi-adapter wifi-cable wifi-dead}; do
+for part in ${PARTS:-files menu mouse names address clock plugs api apps wifi-join wifi-router wifi-adapter wifi-cable wifi-dead}; do
     # four at a time: with all of them at once keys and double clicks come too late on a PC of 16 processors
     while [ "$(jobs -rp | wc -l)" -ge 4 ]; do sleep .3; done
     unshare -rn sh -c "ip link set lo up && exec timeout 110 python3 -I '$here/test/network.py' '$w' $part" > "$w/$part.txt" 2>&1 &

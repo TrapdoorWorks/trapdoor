@@ -6,6 +6,7 @@
  */
 #include <string.h>
 #include "api.h"
+#include "apps.h"
 #include "backup.h"
 #include "console.h"
 #include "files.h"
@@ -52,6 +53,8 @@ static const char *next_key;
 static char starting[64];               /* what is about to take our place, as info says it */
 static uint32_t info_at, begun, told_at;
 static int info_asked, watched, told;   /* told 1: in an answer; 2: and that has gone */
+static int chosen = -1;                 /* the app to start once the answer has gone */
+static char list[32 + APPS_MOST * (48 + 2 * (64 + APP_NAME))];
 static int restart;                     /* 1: asked for; 2: and answered */
 
 static struct {
@@ -120,8 +123,29 @@ static char *truth(char *p, const char *name, int v)
     return put(put(put(put(p, ",\""), name), "\":"), v ? "true" : "false");
 }
 
+/* as it goes between quotes in JSON */
+static char *put_quoted(char *to, const char *s)
+{
+    *to++ = '"';
+    for (; *s; s++) {
+        if (*s == '"' || *s == '\\')
+            *to++ = '\\';
+        *to++ = (uint8_t)*s < ' ' ? '?' : *s;
+    }
+    return put(to, "\"");
+}
+
+static int working(void)
+{
+    return backup_running() || restore_running() || install_running() || files_running();
+}
+
 static void call_info(void)
 {
+    int count;
+    uint32_t times;
+
+    apps_found(&count, &times);
     char *p = put(text, "{\"program\":\"trapdoor\",\"build\":\"" BUILD_ID "\",\"address\":\"");
 
     p = put(put(p, network_address()), "\"");
@@ -129,8 +153,10 @@ static void call_info(void)
     p = truth(p, "menu", menu_on());
     p = truth(p, "screen", screen_back() != 0);
     p = member(p, "stick_mb", usb_h6_disk_sectors() / 2048);
-    p = truth(p, "busy", backup_running() || restore_running() || install_running() || files_running());
+    p = truth(p, "busy", working());
     p = truth(p, "receiving", network_receiving());
+    p = truth(p, "wireless", network_wireless());
+    p = member(p, "apps_read", times);
     p = member(p, "picture", screen_count());
     p = member(p, "log_end", console_log_end());
     if (starting[0]) {
@@ -265,9 +291,56 @@ static void press(void)
         reply(200, 0);
 }
 
+/* THE A1200 is not among them: it has no way back over the network */
+static void call_apps(void)
+{
+    int count;
+    uint32_t times;
+    const struct app *a = apps_found(&count, &times);
+    char *p = put(list, "{\"apps\":[");
+
+    for (int i = 0; i < count; i++) {
+        p = put_quoted(put(p, i ? ",{\"folder\":" : "{\"folder\":"), a[i].folder);
+        p = put_quoted(put(p, ",\"name\":"), a[i].name);
+        p = put(truth(p, "wired", a[i].wired), "}");
+    }
+    p = member(put(p, "]"), "apps_read", times);
+    p = put(p, ",\"errors\":[]}\n");
+    answer(200, "application/json", 0, list, (uint32_t)(p - list));
+}
+
+/* PUT /v1/apps/FOLDER:start. launch() in main.c looks at the same things, but has nobody to tell */
+static void call_start(const char *folder, uint32_t length)
+{
+    static char name[sizeof ((struct app *)0)->folder];
+    int count, i = 0;
+    uint32_t times;
+    const struct app *a = apps_found(&count, &times);
+
+    if (http_decode(folder, length, name, sizeof name) < 1)
+        i = count;
+    while (i < count && strcmp(a[i].folder, name))
+        i++;
+    if (i >= count) {
+        reply(404, "there is no such app");
+        return;
+    }
+    if (working() || network_receiving()) {
+        reply(409, "something is being written or read: try again when it is done");
+        return;
+    }
+    if (starting[0] || menu_starting()) {
+        reply(409, "something is starting already");
+        return;
+    }
+    kprintf("network: start %s\n", name);
+    chosen = i;
+    reply(200, 0);
+}
+
 static void call_restart(void)
 {
-    if (backup_running() || restore_running() || install_running() || files_running() || network_receiving()) {
+    if (working() || network_receiving()) {
         reply(409, "something is being written or read: try again when it is done");
         return;
     }
@@ -329,6 +402,11 @@ static void dispatch(void)
         call_screen();
     else if (http.method == HTTP_PUT && strlen(path) >= 9 && !memcmp(path, "/v1/keys/", 9))
         call_keys(path + 9);
+    else if (get && !strcmp(path, "/v1/apps"))
+        call_apps();
+    else if (http.method == HTTP_PUT && strlen(path) > 15 && !memcmp(path, "/v1/apps/", 9) &&
+             !strcmp(path + strlen(path) - 6, ":start"))
+        call_start(path + 9, (uint32_t)strlen(path) - 15);
     else if (http.method == HTTP_PUT && !strcmp(path, "/v1/restart"))
         call_restart();
     else
@@ -345,6 +423,9 @@ static void drop(void)
     state = IDLE;
     if (restart)
         restart = 2;
+    if (chosen >= 0)
+        menu_start(chosen);
+    chosen = -1;
     if (told == 1) {
         told = 2;
         told_at = now;

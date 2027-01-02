@@ -20,6 +20,7 @@ int main(int argc, char **argv)
         return 2;
     int n = apps_read(apps, APPS_MOST);
     for (int i = 0; i < n; i++)
-        printf("%s|%s|%s|%s|%s\n", apps[i].folder, apps[i].name, apps[i].kernel, apps[i].initrd, apps[i].args);
+        printf("%s|%s|%s|%s|%s%s\n", apps[i].folder, apps[i].name, apps[i].kernel, apps[i].initrd, apps[i].args,
+               apps[i].wired ? "|wired" : "");
     return 0;
 }

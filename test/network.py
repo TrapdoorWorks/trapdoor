@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """One QEMU machine running trapdoor with a USB Ethernet adapter and a stick, driven from outside. See network.sh"""
-import ftplib, hashlib, http.client, io, json, os, re, shutil, socket, struct, subprocess, sys, time, zlib
+import ftplib, hashlib, http.client, io, json, os, re, shutil, socket, struct, subprocess, sys, time, urllib.parse, zlib
 
 W, PART = sys.argv[1:3]
 OUT = W + '/' + PART
@@ -575,6 +575,79 @@ def png(b):
     return w, h, b''.join(out)
 
 
+def apps():
+    """the apps over the web API: the list, and starting one from the menu, from standby and from another page"""
+    a = lambda name, more=b'': b'name=%s\nkernel=k\n%s' % (name, more)
+    files = {'config/network.txt': ('api=on\nftp=on\npassword=%s\n' % PW).encode(), 'config/prefs.txt': b'remember=yes\n'}
+    folders = []
+    for folder, text in (('My App & more', a(b'Say "hi" \\ there')), ('Twin 1', a(b'Twin')), ('Twin 2', a(b'Twin', b'network=wired\n'))):
+        files.update({'apps/%s/app.txt' % folder: text, 'apps/%s/k' % folder: b'k' * 100})
+        folders.append('trapdoor/apps/' + folder)
+    s = stick('s.img', files, folders)
+    start = lambda folder: call('PUT', '/v1/apps/%s:start' % urllib.parse.quote(folder, safe=''))
+    info = lambda: json.loads(call('GET', '/v1/info')[1])
+
+    def begin():
+        m = Machine(s)
+        check(m.wait('network: 10.0.2.15') and m.wait('API on') and m.wait('app: Twin'), 'on')
+        return m
+
+    m = begin()
+    check(call('GET', '/v1/apps', None)[0] == 403 and call('PUT', '/v1/apps/Old:start', None)[0] == 403, 'not without the password')
+    code, body, _ = call('GET', '/v1/apps')
+    got = json.loads(body)
+    check(code == 200 and got['apps'] == [
+        {'folder': 'My App & more', 'name': 'Say "hi" \\ there', 'wired': False}, {'folder': 'Old', 'name': 'Old app', 'wired': False},
+        {'folder': 'Twin 1', 'name': 'Twin', 'wired': False}, {'folder': 'Twin 2', 'name': 'Twin', 'wired': True}], 'the list', body)
+    i = info()
+    check(i['apps_read'] == got['apps_read'] and i['wireless'] is False, 'info has the same number')
+    for bad in ('Nothing', 'old', 'x' * 200, '..'):
+        check(start(bad)[0] == 404, 'no such app: ' + bad[:10])
+    check(all(call('PUT', '/v1/apps/' + x)[0] == 404 for x in ('', ':start', 'Old', 'Old:stop', '%zz:start')), 'no such call')
+    f = ftplib.FTP()
+    f.connect('127.0.0.1', 2121, 20)
+    f.login('a', PW)
+    f.voidcmd("TYPE I")
+    c = f.transfercmd('STOR big')
+    c.sendall(b'x' * 100000)
+    time.sleep(1)
+    check(start('Old')[0] == 409, 'not while a file arrives')
+    c.close()
+    f.voidresp()
+    f.quit()
+    for _ in range(40):
+        if info()['apps_read'] > got['apps_read']:
+            break
+        time.sleep(.25)
+    check(info()['apps_read'] > got['apps_read'], 'the stick has been read again, and the number says so')
+    # from standby, with a page open: it is told. The second of two with one name
+    check(info()['menu'] is False, 'in standby')
+    at = m.mark()
+    check(start('Twin 2')[0] == 200, 'a start is answered')
+    check(start('Old')[0] == 409, 'only one at a time')
+    told = [info() for _ in range(1)]
+    while not told[-1].get('starting') and len(told) < 40:
+        time.sleep(.1)
+        told.append(info())
+    check(told[-1].get('starting') == 'Twin' and told[-1]['menu'], 'the page is told, and the menu is on', told[-1])
+    check(m.wait('app: starting Twin', 20, at), 'and it starts', m.text[at:])
+    m.end()
+    check(b'last=Twin' in (on_stick(s, 'config/prefs.txt') or b''), 'remembered as from the menu', on_stick(s, 'config/prefs.txt'))
+
+    del files['config/prefs.txt']                       # nothing remembered: the first is picked, and up from it is Tools
+    s = stick('t.img', files, folders)
+    m = begin()
+    call('PUT', '/v1/keys/power')
+    time.sleep(1)
+    call('PUT', '/v1/keys/up,enter')
+    time.sleep(1)
+    open(OUT + '/tools.png', 'wb').write(call('GET', '/v1/screen')[1])
+    time.sleep(3.5)                                     # no page is open
+    at = m.mark()
+    check(start('My App & more')[0] == 200 and m.wait('app: starting Say "hi"', 20, at), 'from another page of the menu', m.text[at:])
+    m.end()
+
+
 def api():
     """the web API: who may, what is running, the log, the picture, keys, and what keys may not do"""
     key = 'a-long-random-key-for-a-program-0123456789'
@@ -867,7 +940,7 @@ def wifi_dead():
 shutil.rmtree(OUT, ignore_errors=True)
 os.makedirs(OUT)
 try:
-    {'files': files, 'menu': menu, 'mouse': mouse, 'names': names, 'address': address, 'clock': clock, 'plugs': plugs, 'api': api, 'wifi-join': wifi_join, 'wifi-router': wifi_router,
+    {'files': files, 'menu': menu, 'mouse': mouse, 'names': names, 'address': address, 'clock': clock, 'plugs': plugs, 'api': api, 'apps': apps, 'wifi-join': wifi_join, 'wifi-router': wifi_router,
      'wifi-adapter': wifi_adapter, 'wifi-cable': wifi_cable, 'wifi-dead': wifi_dead}[PART]()
 except Exception:
     import traceback

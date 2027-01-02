@@ -44,9 +44,9 @@ static int read_one(const share_entry_t *root, const share_entry_t *dir, struct 
     if (n <= 0)
         return 0;
     text[n] = 0;
-    static char kernel[128], initrd[128], dtb[128];
+    static char kernel[128], initrd[128], dtb[128], network[16];
 
-    a->name[0] = a->args[0] = kernel[0] = initrd[0] = dtb[0] = 0;
+    network[0] = a->name[0] = a->args[0] = kernel[0] = initrd[0] = dtb[0] = 0;
     const char *line = text;
     if (!memcmp(line, "\xef\xbb\xbf", 3))           /* Notepad's mark */
         line += 3;
@@ -59,10 +59,12 @@ static int read_one(const share_entry_t *root, const share_entry_t *dir, struct 
         take(line, len, "initrd", initrd, sizeof initrd, 1);
         take(line, len, "dtb", dtb, sizeof dtb, 1);
         take(line, len, "args", a->args, sizeof a->args, 0);
+        take(line, len, "network", network, sizeof network, 0);
         line += len;
         while (*line == '\r' || *line == '\n')
             line++;
     }
+    a->wired = !strcmp(network, "wired");
     place(a->kernel, sizeof a->kernel, dir->name, kernel);
     place(a->initrd, sizeof a->initrd, dir->name, initrd);
     place(a->dtb, sizeof a->dtb, dir->name, dtb);

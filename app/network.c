@@ -394,6 +394,7 @@ const char *network_address(void) { return address; }
 const char *network_cable(void) { return cable; }
 const char *network_wifi(void) { return air; }
 int network_up(void) { return up; }
+int network_wireless(void) { return over_air(); }
 int network_has_password(void) { return access.password.rounds != 0; }
 int network_ftp(void) { return access.ftp && access.password.rounds; }
 

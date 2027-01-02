@@ -47,7 +47,7 @@ the joining goes. The network is saved on the stick once it has worked, and join
 For building and trying trapdoor from a PC. Off until it is switched on under Settings, Network. Every call needs the
 FTP password, or the key, in an `X-Password` header. `tools/a1200.py` makes the calls.
 
-`http://a1200.local/` is a page for a browser (`app/page.html`): the picture, the keys, a restart and the log. It asks for
+`http://a1200.local/` is a page for a browser (`app/page.html`): the picture, the keys, the apps, a restart and the log. It asks for
 the password, and keeps it until the browser's tab is closed. When an app has taken trapdoor's place it changes to the app's
 page by itself.
 
@@ -57,8 +57,11 @@ page by itself.
 | `GET /v1/log?from=N` | what the program has printed, the last 64 KB. `X-Log-End` is the N for what comes after |
 | `GET /v1/screen` | the picture on the screen, as a PNG, without the mouse pointer |
 | `PUT /v1/keys/down,down,enter` | presses keys one after another: `up down left right enter esc space tab backspace minus dot`, letters, digits, `shift-a`, and `power` for the power button |
+| `GET /v1/apps` | JSON: `folder`, `name` and `wired` of each app on the stick, in the menu's order, and `apps_read`. That number is in `info` too: it changes when the stick has been read again |
+| `PUT /v1/apps/FOLDER:start` | answers, then starts the app as the menu does, from standby too; 404 without such an app, 409 while a file, backup or the like is under way, or something is starting already |
 | `PUT /v1/restart` | restarts the machine, back to the menu; 409 while a file, backup or the like is under way |
 
+- THE A1200 is not in the list of apps: it has no way back over the network. Keys can start it.
 - Keys cannot confirm Install, Remove or Restore: that needs a key held down at the machine.
 - After a crash the network stops, so the crash report is only on the screen and the serial port.
 
